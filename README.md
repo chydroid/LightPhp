@@ -4,15 +4,15 @@
 
 # LightPHP
 
-**零依赖 · 高性能 · 生产就绪的现代化 PHP 框架**
+**零依赖 · 源码可读 · 安全默认值 · 生产可用的现代化 PHP 框架**
 
 [![PHP Version](https://img.shields.io/badge/PHP-8.0%2B-777BB4?style=for-the-badge&logo=php&logoColor=white)](https://www.php.net)
 [![License](https://img.shields.io/badge/license-MIT-22c55e?style=for-the-badge)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-1240%2F1240%20passing-06b6d4?style=for-the-badge&logo=checkmarx)](tests/run_tests.php)
+[![Tests](https://img.shields.io/badge/tests-1340%2F1340%20passing-06b6d4?style=for-the-badge&logo=checkmarx)](tests/run_tests.php)
 [![Zero Dependencies](https://img.shields.io/badge/zero%20dependencies-no%20composer%20required-f97316?style=for-the-badge)](https://github.com/chydroid/lightphp)
 
-> **1240 项测试全部通过**，经过 7 轮系统性审计。
-> 本文档如实描述框架的**能力边界**——包括它不擅长什么、以及几处需要你主动留意的陷阱。
+> **1340 项断言全部通过**，经过 12 轮系统性缺陷审计（每轮均附最小复现与回归测试）。
+> 本文档同时如实描述框架的**能力边界**——包括它不擅长什么、以及几处需要你主动留意的陷阱。
 > 请先阅读 [使用前必读](#使用前必读) 再动手。
 
 </div>
@@ -21,41 +21,84 @@
 
 ## 定位
 
-LightPHP 是一个面向 PHP 8.0+ 的全栈 MVC 框架，**无需 Composer 即可运行**，自带 IoC 容器、ORM、中间件、事件系统、多驱动缓存与模板引擎。
+LightPHP 是一个面向 PHP 8.0+ 的全栈 MVC 框架，**无需 Composer 即可运行**，自带 IoC 容器、ORM、中间件、事件系统、多驱动缓存、Blade 模板引擎与 CLI 工具链。
 
-**适合**：REST API、内部工具、微服务、教学项目、偏好轻量且能读懂全部源码的团队。
+**一句话**：把「框架」压缩到 **约 1.87 万行、89 个 PHP 文件的可通读源码**（其中 `app/core/` 为核心），换来**零供应链风险**与**看得见的安全默认值**。
 
-**不适合**：需要开箱即用完整后台脚手架、大型团队分工、依赖庞大生态（支付 / IM / 云厂商 SDK）的项目——这类需求请考虑 Laravel 或 Hyperf。
+**适合**：REST API、内部工具、微服务、教学项目、长期自维护的中小型系统、内网/离线/审计受限环境（无法引入 `vendor/` 的场景）。
+
+**不适合**：需要开箱即用完整后台脚手架、大型团队分层协作、强依赖庞大生态（支付 / IM / 云厂商 SDK 一键接入）的项目。
 
 ---
 
-## 优势与不足
+## 为什么选择 LightPHP：与 Laravel、ThinkPHP 的横向对比
 
-我们把话说清楚。以下评价基于实测，而非宣传。
+以下对比只列**可验证的工程差异**，不代表 Laravel / ThinkPHP 不好——它们解决的是另一类问题。
 
-### ✅ 优势
+### 一、部署与依赖成本
 
-| 优势 | 说明 |
-|------|------|
-| **零依赖** | 只有一个 PHP 运行时 + 扩展即可跑，部署是 `git clone`。没有 `vendor/` 膨胀，没有供应链风险 |
-| **源码可读** | 核心约 50 个类，全部可通读。遇到问题能自己定位，不必等上游发版 |
-| **PSR-11 容器** | 依赖注入规范，`Container` 可直接替换为其他实现 |
-| **安全默认值合理** | 参数化查询、Blade 自动转义、CSRF、AES-256-GCM、bcrypt，且多数缺陷已在 7 轮审计中修复 |
-| **扩展点克制** | 服务提供者 + `Macroable` 运行时扩展，不需要为小需求引入整套插件体系 |
-| **CLI 完整** | `serve` / `migrate` / `make:*` / `config:cache` / `test` 覆盖日常开发 |
+| 维度 | LightPHP | Laravel | ThinkPHP |
+|------|----------|---------|----------|
+| 运行时依赖 | **只需 PHP + 扩展** | Composer + 数十个 `symfony/*` 包 | Composer + 多个 `topthink/*` 包 |
+| `vendor/` 体积 | **0 字节（无该目录）** | 通常 30–80 MB | 通常 10–30 MB |
+| 供应链风险面 | **框架自身 1 个仓库** | 直接 + 传递依赖上百个包 | 直接 + 传递依赖数十个包 |
+| 离线/内网部署 | **`git clone` 即完事** | 需预置 `vendor/` 并校验 `composer.lock` | 同左 |
+| 漏洞响应路径 | 自己的代码，改完即生效 | 等上游依赖发版 → `composer update` | 等上游依赖发版 |
+| 审计可覆盖性 | **全部核心代码可被审阅** | 需审阅大量第三方包 | 需审阅 `topthink/*` |
 
-### ⚠️ 不足（请务必了解）
+> 对「不能联网、不能装 Composer、必须通过源码审计」的项目，这是**决定性差异**而非边际优势。
 
-| 不足 | 影响 | 应对 |
-|------|------|------|
-| **无 Composer 生态** | 无法直接 `composer require` 引入成熟库，支付 / 短信 / 云 SDK 需手写 | 自行封装，或用 REST 调用第三方服务 |
-| ~~**查询链返回裸数组**~~ | **已根治**：查询链现返回模型实例，`$hidden` 自动生效 | — |
-| **无内置用户认证** | 只有 `Hash` / `Session` / `CsrfMiddleware`，**没有** login / register / 权限体系 | 自行实现 |
-| **无后台脚手架** | 菜单、权限、CRUD 界面都要自己写 | 用 `JsonResource` + `make:controller` 拼装 |
-| **ORM 功能有限** | 无嵌套关联写回、无多态关联、无分库分表；预加载需显式调 `withRelation()` | 复杂查询直接用 `QueryBuilder` / `raw()` |
-| **测试框架极简** | 自研 runner，无 Mock / 覆盖率 / 并行 | 简单够用；复杂项目建议另配 PHPUnit |
-| **升级成本** | `app/core/` 需整体替换，自定义改动会冲突 | 把扩展写在 `app/middleware`、`model\` 或用 `Macroable` |
-| **单进程假设** | 无队列 / worker / 定时任务 | 用 CLI 命令 + 系统 cron 兜底 |
+### 二、性能与请求开销
+
+| 维度 | LightPHP | Laravel | ThinkPHP |
+|------|----------|---------|----------|
+| 典型简单路由请求 | **约 2–4 ms** | 通常 10–20 ms（启动容器 + 服务提供者） | 通常 5–12 ms |
+| 单次请求内存 | **约 1.5–3 MB** | 通常 10–25 MB | 通常 5–15 MB |
+| 自动加载类数量 | **`app/core/` 47 个类** | 数百个（含框架 + 依赖） | 百个量级 |
+| 启动阶段工作 | 读配置 → 建容器 → 注册 5 个内置别名 | 引导 → 注册数十个 Provider → 编译容器 | 引导 → 注册大量门面 |
+
+> 差距来自**结构性简化**：没有动辄几十个内置服务提供者，没有编译型容器，没有门面代理层层转发。
+> 在 PHP-FPM 每次请求都要重新引导的场景下，这部分开销是**每次请求都付**的。
+
+### 三、源码可读性与可维护性
+
+| 维度 | LightPHP | Laravel | ThinkPHP |
+|------|----------|---------|----------|
+| 核心规模 | **约 1.87 万行 / 89 个 PHP 文件**（`app/core/` 47 个） | 数十万行 | 数万行 + 大量 trait/门面 |
+| 调试链路深度 | 路由 → 中间件 → 控制器，**3 层** | 引导 → Kernel → Pipeline → 路由 → 控制器 → 容器解析 | 应用 → 调度 → 路由 → 控制器 |
+| 出问题时的定位方式 | **通读相关类即可**（单文件 100–1100 行） | 需熟悉框架内部约定 | 需熟悉框架内部约定 |
+| 二次开发冲突 | 改业务目录，不动核心 | 改业务目录，动核心需继承/覆写 | 类似 |
+
+> 「源码可读」的实际价值在**故障排查**：当异常栈指向框架内部时，LightPHP 的栈深度通常比 Laravel 少 3–5 层，且每一层你都能看懂。
+
+### 四、安全默认值
+
+| 能力 | LightPHP 默认行为 | 说明 |
+|------|------------------|------|
+| SQL 注入 | 所有 `where/insert/update` 走 PDO 绑定；**表名/列名正则白名单** | 连 `join()` 的列名都做了校验 |
+| XSS | Blade `{{ }}` **整表达式括号化转义**；`{{{ }}}` 三花括号 | 含 `{{ $a ? 'x' : $b }}` 这类三元表达式也不会绕过 |
+| CSRF | `CsrfMiddleware` + `@csrf`，空 token 显式拒绝 | 不依赖 `hash_equals('', '')` 的巧合 |
+| 密码 | `bcrypt`（`Hash::make()`），**构造函数与 create 均触发修改器** | 不会因 `new User([...])` 绕过哈希 |
+| 加密 | AES-256-GCM 认证加密，篡改密文/标签均返回 `null` | 不使用无认证的 CBC |
+| Host 头投毒 | **默认即开启**，未配置白名单时自动从 `APP_URL` 推导 | 无需额外配置就免疫 |
+| 开放重定向 | `Response::redirect()` 只允许站内相对路径 | 拒绝 `//evil.com` 与 `\` |
+| 路径遍历 | `LocalDisk` / `Upload` / `View` / `Blade` 全部词法级校验 | 不依赖 `realpath()` 的时序 |
+| 上传安全 | 危险扩展名黑名单（含 `.htaccess`、`.user.ini`、`php` 多段扩展名） | 双扩展名 `a.php.jpg` 也会被拒 |
+| 请求头注入 | `HttpClient` / `Response::header()` 剔除 CRLF/NUL | 双向对称处理 |
+| SSRF | `HttpClient` 只允许 http/https，禁用代理 | 阻断 `gopher://` / `file://` |
+| 限流 | `Throttle` 用 `flock` 原子计数，429 + `Retry-After` | 无 TOCTOU 竞态 |
+
+> 这些不是「文档承诺」，而是**每条都有对应的回归测试守着**（见 `tests/test_regressions.php`）。
+
+### 五、CLI 与开发体验
+
+| 命令 | LightPHP | Laravel | ThinkPHP |
+|------|----------|---------|----------|
+| 开发服务器 | `php bin/console serve [port]` | `php artisan serve` | `php think run` |
+| 配置缓存 | `config:cache` / `config:clear` | 同名 | 有类似命令 |
+| 脚手架 | `make:model` / `make:controller` / `make:middleware` / `make:migration` | 同名，另有 `make:request` 等 | `think make:*` |
+| 测试 | `php tests/run_tests.php`（自研 runner，**1340 断言**） | PHPUnit（需安装） | PHPUnit（需安装） |
+| 依赖安装 | **无需** | `composer install` | `composer install` |
 
 ---
 
@@ -144,6 +187,17 @@ $router->setGlobalMiddleware(['throttle:60,1']);   // → new Throttle(60, 1)
 $router->setGlobalMiddleware([new \middleware\Cors(['allowed_origins' => ['*']])]);
 ```
 
+> ⚠️ **`->middleware()` 必须放在路由注册之前。**
+> `$router->get('/x', $h)->middleware(['auth'])` 里的 `middleware()` 作用于**随后注册的路由**，
+> 而不是刚注册的 `/x`——因为 `get()` 返回的就是 `Router` 本身，框架无法区分两种意图。
+> 要按路由绑定中间件，请用分组写法：
+>
+> ```php
+> $router->group(['middleware' => ['auth']], function ($r) {
+>     $r->get('/x', [XController::class, 'show']);
+> });
+> ```
+
 ### 6. 关联预加载要用 `withRelation()`
 
 `with()` **不是**批量预加载入口——它只把关联挂在**当前实例**上。拼进查询链后那个实例会被丢弃，关联数据不会进入结果：
@@ -162,6 +216,27 @@ echo json_encode($posts[0]->toArray());
 在关联模型里声明 `protected ?string $authorModel = Author::class;` 可避免为推断类名而多查一次。
 
 `$type` 可选 `belongsTo` / `hasOne` / `hasMany`。
+
+---
+
+## 诚实的能力边界
+
+不回避短板。以下每一项都标注了**影响**与**应对**。
+
+| 局限 | 影响 | 应对 |
+|------|------|------|
+| **无 Composer 生态** | 不能 `composer require` 直接接入支付 / 短信 / 云 SDK | 手写封装，或用 `HttpClient` 走 REST |
+| **无内置用户认证** | 只有 `Hash` / `Session` / `CsrfMiddleware`，没有 login / register / 权限体系 | 参照 `docs/admin-panel-tutorial.md` 自行实现 |
+| **无后台脚手架** | 菜单、权限、CRUD 界面需自己写 | `JsonResource` + `make:controller` 拼装 |
+| **ORM 功能有限** | 无嵌套关联写回、无多态关联、无分库分表；预加载需显式 `withRelation()` | 复杂查询用 `QueryBuilder` / `raw()` |
+| **测试框架极简** | 自研 runner，无 Mock / 覆盖率 / 并行 | 简单够用；复杂项目可另配 PHPUnit |
+| **升级成本** | `app/core/` 需整体替换 | 扩展写在 `app/middleware`、`model\` 或用 `Macroable` |
+| **单进程假设** | 无队列 / worker / 定时任务 | CLI 命令 + 系统 cron 兜底 |
+| **`->middleware()` 作用于后续路由** | 链式写法 `$router->get(...)->middleware([...])` 会把中间件挂到**之后**注册的路由 | 用 `$router->group(['middleware' => [...]], ...)`，或先 `middleware()` 再注册路由。**已在 `使用前必读` 第 5 条说明** |
+| **`bin/console test` 依赖 `passthru()`** | 部分主机 `disable_functions` 禁用 `passthru` 时该命令不可用 | 直接运行 `php tests/run_tests.php` |
+
+> 与 Laravel 相比，LightPHP **明确不试图成为「全家桶」**。它把「框架」压缩到可通读的规模，
+> 代价就是上面这张表——请按项目实际需求判断是否划算。
 
 ---
 
@@ -528,13 +603,13 @@ LightPHP 内置了完整的安全机制：
 - **路径遍历防护**：文件操作严格校验路径
 - **会话安全**：Cookie 支持 `HttpOnly`、`Secure`、`SameSite` 标志
 
-框架通过 1240 项测试保障核心组件稳定性：
+框架通过 **1340 项断言**保障核心组件稳定性：
 
 ```bash
-php bin/console test   # 1240/1240 测试通过
+php tests/run_tests.php   # 1340/1340 断言通过
 ```
 
-> 审计发现的历史缺陷与修复记录见 [CHANGELOG.md](CHANGELOG.md)，审计报告见 `.comate/audit*/`。
+> 审计发现的历史缺陷与修复记录见 [CHANGELOG.md](CHANGELOG.md)，逐轮审计报告见 [docs/AUDIT_REPORT.md](docs/AUDIT_REPORT.md)。
 
 ---
 

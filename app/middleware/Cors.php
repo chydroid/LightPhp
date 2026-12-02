@@ -4,7 +4,7 @@ declare(strict_types=1);
 namespace middleware;
 
 /**
- * CORS 涓棿浠?- 澶勭悊璺ㄥ煙璇锋眰
+ * CORS 中间件 - 处理跨域请求
  */
 class Cors
 {
@@ -12,10 +12,10 @@ class Cors
 
     public function __construct(?array $config = null)
     {
-        // 濮嬬粓涓庨粯璁ゅ€煎悎骞讹細姝ゅ墠鐢?`$config ?? defaults`锛?
-        // 浼犲叆銆岄儴鍒嗛厤缃€嶏紙濡備粎 allowed_origins锛夋椂鍏朵綑閿叏閮ㄧ己澶憋紝
-        // 绗?26 琛?in_array('*', $this->config['allowed_origins']) 鐩存帴鎶?
-        // TypeError: Argument #2 must be of type array, null given銆?
+        // 始终与默认值合并：此前用 `$config ?? defaults`，
+        // 传入「部分配置」（如仅 allowed_origins）时其余键全部缺失，
+        // 第 26 行 in_array('*', $this->config['allowed_origins']) 直接抛
+        // TypeError: Argument #2 must be of type array, null given。
         $defaults = [
             'allowed_origins' => [],
             'allowed_methods' => ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
@@ -26,8 +26,8 @@ class Cors
         ];
         $this->config = $config === null ? $defaults : ($config + $defaults);
 
-        // W3C CORS 瑙勮寖鏄庣‘绂佹閫氶厤绗?Origin 涓?Credentials 鍚屾椂鍚敤
-        // 姝ょ粍鍚堜細瀵艰嚧浠绘剰绔欑偣鍙惡甯?Cookie 鍙戣捣璺ㄥ煙璇锋眰
+        // W3C CORS 规范明确禁止通配符 Origin 与 Credentials 同时启用
+        // 此组合会导致任意站点可携带 Cookie 发起跨域请求
         if (in_array('*', $this->config['allowed_origins'], true)
             && !empty($this->config['supports_credentials'])) {
             throw new \InvalidArgumentException(
@@ -38,11 +38,11 @@ class Cors
     }
 
     /**
-     * 澶勭悊璇锋眰
-     * 
-     * @param \core\Request $request 璇锋眰瀵硅薄
-     * @param callable $next 涓嬩竴涓鐞嗚€?
-     * @return mixed 鍝嶅簲
+     * 处理请求
+     *
+     * @param \core\Request $request 请求对象
+     * @param callable $next 下一个处理者
+     * @return mixed 响应
      */
     public function handle(\core\Request $request, callable $next): mixed
     {
@@ -51,7 +51,7 @@ class Cors
 
         if (in_array('*', $this->config['allowed_origins'], true)) {
             if ($this->config['supports_credentials']) {
-                // 鏈夊嚟璇佹椂涓嶅厑璁哥敤閫氶厤绗︼紝鍥為€€鍒板洖鏄捐姹?Origin
+                // 有凭证时不允许用通配符，回退到回显请求 Origin
                 if ($origin !== '') {
                     $this->sendHeader('Access-Control-Allow-Origin', $origin);
                     $this->sendHeader('Vary', 'Origin');
@@ -70,9 +70,9 @@ class Cors
 
         $method = $request->method();
         if ($method === 'OPTIONS') {
-            // CORS 澶存棦鐢?header() 鐩村彂锛堢湡瀹?HTTP 鍦烘櫙锛夛紝涔熷啓鍏ヨ繑鍥炵殑
-            // Response 瀵硅薄锛歊outer 鐨?OPTIONS 鑷姩搴旂瓟杩斿洖 Response锛?
-            // 鑻ュ彧璋?header()锛屼腑闂村眰/娴嬭瘯璇?getHeaders() 灏嗘嬁涓嶅埌杩欎簺澶淬€?
+            // CORS 头既用 header() 直发（真实 HTTP 场景），也写入返回的
+            // Response 对象：Router 的 OPTIONS 自动应答返回 Response，
+            // 若只调 header()，中间层/测试读 getHeaders() 将拿不到这些头。
             $allowMethods = implode(', ', $this->config['allowed_methods']);
             $allowHeaders = implode(', ', $this->config['allowed_headers']);
             $maxAge = (string) $this->config['max_age'];
@@ -99,26 +99,27 @@ class Cors
             $this->sendHeader('Access-Control-Expose-Headers', implode(', ', $this->config['exposed_headers']));
         }
 
-        // 闈?OPTIONS 璇锋眰涓?Origin 涓嶈鍏佽鏃讹紝鎷掔粷璇锋眰
-        // 娌℃湁 Origin 澶寸殑璇锋眰锛堝悓婧愯姹傦級涓嶉渶瑕?CORS 妫€鏌?
-        // 娉ㄦ剰锛氶€氶厤绗?鍑瘉妯″紡宸插湪涓婃柟澶勭悊锛屾澶勯渶鎺掗櫎璇ユ儏鍐?
+        // 非 OPTIONS 请求且 Origin 不被允许时，拒绝请求。
+        // 没有 Origin 头的请求（同源请求）不需要 CORS 检查。
+        // 注意：通配符 + 凭证模式已在上方处理，此处需排除该情况。
         $wildcardWithCredentials = in_array('*', $this->config['allowed_origins'], true) && $this->config['supports_credentials'];
         if ($origin !== '' && !$this->isOriginAllowed($origin) && !$wildcardWithCredentials) {
-            http_response_code(403);
-            return '';
+            // 必须返回 Response（而非裸字符串）：Router 会把字符串当作响应体输出，
+            // 状态码只能依赖 http_response_code() 的副作用，CLI/测试环境下还有可能被忽略。
+            return \core\Response::make('', 403);
         }
 
         return $next($request);
     }
 
     /**
-     * 鍙戦€佸師鐢?HTTP 鍝嶅簲澶?
+     * 发送原生 HTTP 响应头
      *
-     * CLI / 娴嬭瘯鐜涓?headers already sent锛岀洿鎺ヨ皟鐢?header() 浼氫骇鐢?
-     * 璀﹀憡鍣煶锛屾鏃惰烦杩囧嵆鍙€斺€擟ORS 澶村悓鏃朵篃浼氬啓鍏?Response 瀵硅薄銆?
+     * CLI / 测试环境中 headers 已发送时，直接调用 header() 会产生警告噪音，
+     * 此时跳过即可——CORS 头同时也会写入 Response 对象。
      *
-     * @param string $name 澶村悕绉?
-     * @param string $value 澶村€?
+     * @param string $name 头名称
+     * @param string $value 头值
      */
     private function sendHeader(string $name, string $value): void
     {
@@ -129,16 +130,16 @@ class Cors
     }
 
     /**
-     * 璁＄畻 Access-Control-Allow-Origin 澶寸殑鍊?
+     * 计算 Access-Control-Allow-Origin 头的值
      *
-     * @param string $origin 宸插噣鍖栫殑璇锋眰 Origin
-     * @return string|null 澶村€硷紱鏃?Origin 鎴栦笉琚厑璁告椂杩斿洖 null
+     * @param string $origin 已净化的请求 Origin
+     * @return string|null 头值；无 Origin 或不被允许时返回 null
      */
     private function resolveAllowOriginHeader(string $origin): ?string
     {
         if (in_array('*', $this->config['allowed_origins'], true)) {
             if ($this->config['supports_credentials']) {
-                // 閫氶厤绗?+ 鍑瘉锛氳鑼冪姝?'*'锛屽繀椤诲洖鏄惧叿浣?Origin
+                // 通配符 + 凭证：规范禁止 '*'，必须回显具体 Origin
                 return $origin !== '' ? $origin : null;
             }
             return '*';
@@ -154,7 +155,7 @@ class Cors
 
         $allowed = $this->config['allowed_origins'];
 
-        // 鏈夊嚟璇佹椂锛屼笉鍏佽閫氶厤绗﹀尮閰?
+        // 有凭证时，不允许通配符匹配
         if (!empty($this->config['supports_credentials'])) {
             return in_array($origin, $allowed, true);
         }

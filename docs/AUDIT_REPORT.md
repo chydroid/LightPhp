@@ -497,3 +497,77 @@
 5. Git 复核 `status`/`diff` 后提交。
 
 **实施状态**：见 CHANGELOG「[Unreleased] 第十一轮全面审计修复」条目。
+
+## 十二-一、覆盖范围
+
+本轮对全部模块做完整通读复核（core 全部类、db 全部、model、view 全部含新增 Loop、cache 全部、middleware 全部、traits、log、console、入口文件与路由文件），并以 60+ 组最小复现探针逐条实证。
+
+审计基线：`php tests/run_tests.php` = **1316/1316 通过**；修复后 = **1340/1340 通过**。
+环境限制：本机 `disable_functions` 禁用 `passthru`，`php bin/console test` 不可用，故直接运行 `tests/run_tests.php`。
+
+## 十二-二、确认并修复的 bug（12 项）
+
+| 编号 | 位置 | 现象（实证） | 修复 |
+|------|------|-------------|------|
+| R12-BUG-01 | `app/middleware/Cors.php` | 中文注释 GBK 双重编码损坏（60+ 处含 PUA 字符）；不允许 Origin 时返回裸 `''`，状态码只能靠副作用 | 依 git 历史原版重写；改返 `Response(403)` |
+| R12-BUG-02 | `app/view/Blade.php` | `{{-- --}}` 被编译成 `htmlspecialchars((string) -- x --)` → ParseError（实测 `unexpected identifier "comment"`） | 编译前剥离注释 |
+| R12-BUG-03 | `app/view/Blade.php` | `@section('title','首页')` 丢弃第二参 + 遗留未关闭 ob（实测 yield 为空、ob +1） | `startSection(string \$name, ?string \$value = null)` |
+| R12-BUG-04 | `app/view/Blade.php` | `{{ \$a ? 'x' : 'y' }}` 编译为 `htmlspecialchars((string) \$a ? ...)`，三元分支绕过转义（XSS） | 整表达式括号化 `(string) (\$1)` |
+| R12-BUG-05 | `app/view/Blade.php`、新增 `app/view/Loop.php` | `$loop` 未注入（实测 `Undefined variable $loop`） | 新增 `view\Loop`，`@foreach` 注入 + 嵌套恢复父级 |
+| R12-BUG-06 | `app/db/QueryBuilder.php` | `select('id','name','email')` 只生成 `SELECT \`id\`` | `func_num_args()>1` 用 `func_get_args()` |
+| R12-BUG-07 | `app/db/QueryBuilder.php` | `max('s')`/`min('s')` 抛 `Return value must be of type array\|float, string returned` | 返回类型放宽为 `float\|string\|array` |
+| R12-BUG-08 | `app/db/QueryBuilder.php` | `limit(0)` 返回全表（实测 5 行） | 新增 `$limitIsZero` → `LIMIT 0` |
+| R12-BUG-09 | `app/db/QueryBuilder.php` | `?` 位置占位符抛 `ValueError: Argument #1 must be >= 1`；文档大量示例不可用 | 数字键 0→1 归一化 |
+| R12-BUG-10 | `app/model/Model.php` | `new User(['password'=>'plain'])` 绕过 mutator（实测 `plain` vs setter 的 `HASHED:plain2`） | 构造函数逐字段 `setAttribute()` |
+| R12-BUG-11 | `app/core/Loader.php` | `new \db\Migration(...)` → `Class not found`，`bin/console migrate` 必崩 | `db\` 前缀多类同文件回退；realpath 校验移到 `file_exists` 之后 |
+| R12-BUG-12 | `app/core/Application.php` | 从未调用 `Env::load()`，`.env` 完全不生效（实测 `APP_NAME` 仍默认）；`app.timezone` 从未应用（ini 仍 `PRC`） | 构造时加载 `.env` + `date_default_timezone_set()` |
+| R12-BUG-13 | `app/core/Controller.php` | `error('nf', 404)` HTTP 状态恒 200 | `code ∈ [400,599]` 映射真实状态 |
+
+## 十二-三、已回退的改动（与既有语义冲突）
+
+### R12-R-01 `Router::middleware()` 链式作用于已注册路由
+
+- **动机**：`docs/guide.md`、`docs/middleware-guide.md`、`docs/security.md` 多处推荐
+  `$router->get('/profile', ...)->middleware(['auth'])`。实测该写法把中间件挂到**下一条**路由
+  （`/profile mw=[]`、`/open mw=["AuthMw"]`），文档中的鉴权示例静默失效。
+- **尝试的修复**：`middleware()` 追加后同步写入 `array_key_last($this->routes)` 的 `middleware`。
+- **为何回退**：`Router::get()` 返回的是 `Router` 自身，因此
+  `$router->get('/a', $h)->middleware($mw)` 与 `$router->middleware($mw); $router->get('/a', $h)`
+  在调用序列上**完全相同**，框架无法区分「给上一条打补丁」与「给后续路由设分组」两种意图。
+  修复后既有分组语义被破坏：`test_regressions.php` 的
+  「OPTIONS 预检只执行命中 URI 的路由中间件」等 2 条断言失败（`预检应返回 204`）。
+- **最终处理**：回退实现；在 `README.md`「使用前必读」第 5 条与「诚实的能力边界」表中
+  明确写清限制，并给出正确的分组写法。**这是文档与实现不一致的修正，不是代码 bug。**
+
+## 十二-四、证伪 / 设计选择（记录，不改动）
+
+| 编号 | 疑似问题 | 复核结论 |
+|------|----------|----------|
+| R12-FP-01 | `Hash::decrypt()` 对篡改密文返回原文 | 证伪：实测篡改 tag 或首字节密文均返回 `NULL`，GCM 认证有效 |
+| R12-FP-02 | `QueryBuilder::cache()` 不同 `where` 命中同一缓存 | 证伪：缓存文件名含 `SQL + 绑定参数` 的 sha256 指纹，实测 `n=1`/`n=2` 分别命中 |
+| R12-FP-03 | `whereIn()` 含 null 时结果错误 | 证伪：实现显式分离 null 与非 null，生成 `IN (...) OR IS NULL` |
+| R12-FP-04 | `Validate` 的 `nullable|min:3` 对 null 仍校验 | 证伪：非 required 规则遇 null/'' 直接跳过（空数组仍被 `required` 正确拒绝） |
+| R12-FP-05 | `Router` 深层嵌套 prefix 失效 | 证伪：`/api` + `/v1` + `/x` 实测命中 `deep` |
+| R12-FP-06 | `allowNull` 路由参数（`{id}` 可选）未实现 | 确认为功能缺失而非 bug：文档未承诺可选段 |
+| R12-FP-07 | `MemcachedCache::clear()` 清空整台服务器 | 证伪：默认 `ownsInstance=false` 时拒绝执行并 `error_log` |
+
+## 十二-五、潜在问题 / 未修复项（记录）
+
+| 编号 | 观察 | 说明 |
+|------|------|------|
+| R12-P-01 | `->middleware()` 语义限制 | 见 R12-R-01，已写入 README |
+| R12-P-02 | `bin/console test` 依赖 `passthru()` | 主机禁用时不可用；直接跑 `tests/run_tests.php` |
+| R12-P-03 | `Schema::table()` 在 SQLite 下 `UNIQUE(...)` 会补 `ADD COLUMN` | SQLite `ALTER TABLE` 不支持新增表级唯一约束，属数据库能力限制 |
+| R12-P-04 | `RedisCache::increment()` 为读-改-写 | 保留 TTL 需要 RMW；文档未承诺原子性 |
+| R12-P-05 | `Model::select()` 返回 `ModelQuery`，文档旧版曾称返回数组 | README 已更新为「查询链返回模型实例」 |
+
+## 十二-六、修复计划与实施
+
+1. 修复 R12-BUG-01 ~ R12-BUG-13。
+2. 回退 R12-R-01（`Router::middleware()`），改为文档说明。
+3. 新增 12 条回归测试（24 项断言）：Cors 可读性由全量测试覆盖；Blade 注释/内联 section/三元括号化/`$loop`；`select` 多变参；`max`/`min` 文本列；`limit(0)`；`?` 占位符；构造函数 mutator；`error()` 状态码；`.env` + 时区；Schema 附带类自动加载。
+4. `php -l` 全量语法检查 + `php tests/run_tests.php` → **1340/1340** 通过。
+5. 重写 `README.md`：新增与 Laravel / ThinkPHP 的横向对比（部署成本、性能、可读性、安全默认值、CLI），新增「诚实的能力边界」表。
+6. 更新 `CHANGELOG.md` 第十二轮章节。
+
+**实施状态**：已完成，见 CHANGELOG「[Unreleased] 第十二轮全面审计修复」。

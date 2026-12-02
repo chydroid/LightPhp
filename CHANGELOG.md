@@ -4,6 +4,29 @@ All notable changes to the LightPHP framework will be documented in this file.
 
 ## [Unreleased]
 
+### 第十二轮全面审计修复（12 项已实证 bug）
+
+主代理逐文件通读 core / db / model / view / cache / middleware / traits / console 全部类，并用 60+ 组最小复现探针实证。仅修复可复现的 bug；`->middleware()` 一项因与既有分组语义冲突，**回退改动并写入 README 已知限制**。全量测试 1340/1340 通过（新增 12 条回归测试、24 项断言）。
+
+- **[BUG-01] `app/middleware/Cors.php` 中文注释被 GBK 双重编码损坏**：全文件 60+ 处注释、docblock 变成乱码（含 PUA 私有区字符），源码不可读。同时「不允许的 Origin」分支返回裸字符串 `''`，状态码只能依赖 `http_response_code()` 副作用（CLI/测试环境不可靠）。已依据 git 历史原版中文整体重写，并改为返回 `Response::make('', 403)`。
+- **[BUG-02] Blade `{{-- 注释 --}}` 完全未实现**：注释内容被 echo 正则编译成 `<?= htmlspecialchars((string) -- hidden comment --) ?>`，直接 **ParseError**。文档与 README 示例中的注释全部不可用。编译前剥离 `{{-- ... --}}`。
+- **[BUG-03] Blade `@section('title', '首页')` 内联写法丢弃第二参数并遗留未关闭缓冲区**：`startSection()` 只声明一个 `$name` 形参，第二个参数被 PHP 静默丢弃，且仍执行 `ob_start()` 却永远不会 `endSection()`——实测 `@yield('title')` 为空且 ob 层级 +1。改为 `startSection(string $name, ?string $value = null)`：内联形式直接写入 sections，不进入缓冲区。
+- **[BUG-04] Blade `{{ $a ? 'x' : 'y' }}` 三元表达式绕过 HTML 转义（XSS）**：旧编译产物为 `htmlspecialchars((string) $a ? 'x' : 'y')`，`?:` 优先级高于函数实参，三元分支**完全绕过转义**。改为 `htmlspecialchars((string) ($1), ...)` 整表达式括号化（`{{{ }}}` 同步修正）。
+- **[BUG-05] Blade `@foreach` 不提供文档承诺的 `$loop` 对象**：`@foreach($items as $x){{ $loop->index }}@endforeach` 抛 `Undefined variable $loop` 并读到 `null`。新增 `view\Loop` 值对象（`index`/`iteration`/`count`/`remaining`/`first`/`last`/`even`/`odd`/`depth`/`parent`），`@foreach` 编译时注入、结束后恢复父级 `$loop`，递归配对 `@endforeach` 支持嵌套（计数器跨递归共享，避免内层覆盖外层临时变量）。
+- **[BUG-06] `QueryBuilder::select('id','name')` 多参数形式静默丢弃后续列**：签名只接受一个参数，`docs/orm-guide.md` 主推的 `select('id', 'name', 'email')` 实测只生成 `SELECT \`id\``，返回数据缺列。`func_num_args() > 1` 时改用 `func_get_args()`。
+- **[BUG-07] `QueryBuilder::max()/min()` 作用于文本列抛 TypeError**：`aggregate()` 返回类型声明为 `float|array`，但 `MAX(text_col)` 结果是 string，直接触发 `Return value must be of type array|float, string returned` **Fatal**。返回类型放宽为 `float|string|array`，非数值原样返回（`SUM`/`AVG` 仍为数值）。
+- **[BUG-08] `QueryBuilder::limit(0)` 返回全表**：`buildSelect()` 用 `$limit > 0` 判断，`limit(0)` 被当成「不限制」，实测 5 行全部返回。新增 `$limitIsZero` 标记生成 `LIMIT 0`，`reset()` 同步清理。
+- **[BUG-09] 原生 SQL 的 `?` 位置占位符完全不可用**：`bindAndExecute()` 把数字键 `0` 直接传给 `PDOStatement::bindValue()`，抛 `ValueError: Argument #1 ($param) must be greater than or equal to 1`。`docs/api.md`、`docs/security.md`、`docs/admin-panel-tutorial.md` 中的 `query('... WHERE id = ?', [$id])` 示例**全部无法运行**。绑定前将数字键 0 起始归一化为 1 起始。
+- **[BUG-10] `Model` 构造函数绕过修改器（setXxxAttribute）**：`new User(['password' => 'plain'])` 直接赋值 `$attributes`，明文密码落库；而 `create()` / 属性赋值路径均已正确触发修改器。构造函数改为逐字段调用 `setAttribute()`。
+- **[BUG-11] `db\Migration` / `db\Blueprint` / `db\Seeder` 无法自动加载**：三者定义在 `db/Schema.php`，PSR-4 单文件映射找不到 `db/Migration.php`，`new \db\Migration(...)` 直接 `Class not found`，`bin/console migrate` 必崩。`Loader` 对 `db\` 前缀补充「多类同文件」回退（`require_once db/Schema.php`），并把 realpath 校验移到 `file_exists()` 之后（否则回退分支永远走不到）。
+- **[BUG-12] 全项目从未调用 `Env::load()`，`.env` 文件完全不生效**：`docs/deployment.md` 要求 `cp .env.example .env` 并填写 `APP_KEY`，但 `Application` 构造时只读 `app/config/*.php`，实测 `APP_NAME` 仍为 `LightPHP`、`APP_DEBUG` 仍为 `false`。`Application` 构造时按 `ROOT_PATH/.env`（回退 `dirname(APP_PATH)/.env`）加载。同时应用此前从未使用的 `app.timezone` 配置（实测 ini 仍为系统默认 `PRC`）。
+- **[BUG-13] `Controller::error()` 的 HTTP 状态码恒为 200**：`docs/guide.md`、`docs/admin-panel-tutorial.md` 大量使用 `$this->error('文章不存在', 404)`、`error('Invalid credentials', 401)`，但旧实现把 `$code` 只写进 JSON body，HTTP 状态恒为 200——401/403/404 对客户端、中间件与日志**全部不可见**。改为当 `code` ∈ [400,599] 时映射为真实 HTTP 状态，业务自定义码（`-1` / `10001`）保持 200。
+
+> **已回退的改动**：`Router::middleware()` 曾改为「同时作用于最近注册的路由」，以支持文档中的 `$router->get(...)->middleware([...])` 链式写法。但 `get()` 返回 `Router` 本身，该调用与「先 `middleware()` 再注册路由」的调用序列**完全一致**，两者无法区分——修改后 `$router->middleware($mw); $router->get(...)` 的既有分组语义被破坏（2 条 OPTIONS 预检测试失败）。故回退该改动，并在 README「使用前必读」第 5 条与「能力边界」表中明确说明：`->middleware()` 作用于**后续**路由，按路由绑定请用 `group(['middleware'=>...])`。
+
+> 详细记录、覆盖范围与未修复项见 `docs/AUDIT_REPORT.md` 第十二轮章节。
+
+
 ### 第十一轮全面审计修复（2 项已实证 bug）
 
 剩余模块清零轮（视图/配置/控制台/日志/Schema/Redis/Memcached/输出缓存/CSRF/Collection/ApiDoc/Generator 等全部逐行通读，2 组最小复现探针实证），仅修复可实证复现的 bug；7 项证伪、5 项潜在问题/环境限制只记录在 `docs/AUDIT_REPORT.md` 第十一轮章节，不改动代码。全量测试 1316/1316 通过（新增 2 条回归测试、9 项断言）。

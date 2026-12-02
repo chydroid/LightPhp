@@ -25,3 +25,7 @@ git_bak/
 # Trae terminal auto-generated helper files
 Trae CN*.ps1
 desktop.ini
+
+# Agent scratch dirs
+.box-agent/
+.box-agent-scratch/

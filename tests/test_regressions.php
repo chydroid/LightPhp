@@ -2681,3 +2681,138 @@ $runner->run('Regression - Blade @each 结束后恢复父作用域同名变量',
         @rmdir($tmp);
     }
 });
+
+// ═══════════════════════════════════════════════
+//  第十二轮审计回归测试
+// ═══════════════════════════════════════════════
+
+$runner->run('Regression - Blade {{-- 注释 --}} 被剥离而非编译', function ($t) {
+    $blade = new \view\Blade(VIEW_PATH, STORAGE_PATH . 'cache/blade/');
+    $t->assertEquals('AB', $blade->compileString('A{{-- hidden comment --}}B'), '注释应被整体移除');
+    $t->assertFalse(str_contains($blade->compileString('A{{-- x --}}B'), 'htmlspecialchars'), '注释内容不应进入 echo 编译');
+});
+
+$runner->run('Regression - Blade @section 内联双参数形式', function ($t) {
+    $tmp = sys_get_temp_dir() . '/lp_sec_' . uniqid();
+    @mkdir($tmp . '/views', 0777, true);
+    @mkdir($tmp . '/cache', 0777, true);
+    file_put_contents($tmp . '/views/lay.blade.php', "T=[@yield('title')] C=[@yield('content')]");
+    file_put_contents($tmp . '/views/page.blade.php', "@extends('lay')\n@section('title', '首页')\n@section('content')BODY@endsection");
+    $before = ob_get_level();
+    try {
+        $blade = new \view\Blade($tmp . '/views/', $tmp . '/cache/');
+        $out = $blade->render('page');
+        $t->assertStringContains('T=[首页]', $out, '内联 @section 的值应可见');
+        $t->assertStringContains('C=[BODY]', $out, '块式 @section 仍应正常');
+        $t->assertEquals($before, ob_get_level(), '内联 @section 不应遗留未关闭的输出缓冲');
+    } finally {
+        foreach (glob($tmp . '/views/*') as $f) { @unlink($f); }
+        foreach (glob($tmp . '/cache/*') as $f) { @unlink($f); }
+        @rmdir($tmp . '/views'); @rmdir($tmp . '/cache'); @rmdir($tmp);
+    }
+});
+
+$runner->run('Regression - Blade {{ 三元表达式 }} 整体括号化防止转义绕过', function ($t) {
+    $blade = new \view\Blade(VIEW_PATH, STORAGE_PATH . 'cache/blade/');
+    $compiled = $blade->compileString("{{ \$a ? 'x' : 'y' }}");
+    $t->assertStringContains('htmlspecialchars((string) ( $a ? ', $compiled, '整个表达式必须被括号包裹');
+});
+
+$runner->run('Regression - Blade @foreach 注入 $loop', function ($t) {
+    $tmp = sys_get_temp_dir() . '/lp_loop_' . uniqid();
+    @mkdir($tmp . '/views', 0777, true);
+    @mkdir($tmp . '/cache', 0777, true);
+    file_put_contents($tmp . '/views/l.blade.php',
+        '@foreach($items as $it){{ $loop->iteration }}:{{ $loop->first ? "F" : "-" }}:{{ $loop->last ? "L" : "-" }}:{{ $it }};@endforeach');
+    try {
+        $blade = new \view\Blade($tmp . '/views/', $tmp . '/cache/');
+        $out = $blade->render('l', ['items' => ['a', 'b', 'c']]);
+        $t->assertEquals('1:F:-:a;2:-:-:b;3:-:L:c;', $out, '$loop 元信息应可用');
+    } finally {
+        foreach (glob($tmp . '/views/*') as $f) { @unlink($f); }
+        foreach (glob($tmp . '/cache/*') as $f) { @unlink($f); }
+        @rmdir($tmp . '/views'); @rmdir($tmp . '/cache'); @rmdir($tmp);
+    }
+});
+
+$runner->run('Regression - QueryBuilder select() 支持多参数', function ($t) {
+    $pdo = new \PDO('sqlite::memory:');
+    $pdo->exec('CREATE TABLE s (a INTEGER, b TEXT, c INT)');
+    $q = (new \db\QueryBuilder($pdo))->table('s')->select('a', 'b', 'c');
+    $sql = $q->getSql();
+    $t->assertStringContains('`a`', $sql);
+    $t->assertStringContains('`b`', $sql, '第二列不应被丢弃');
+    $t->assertStringContains('`c`', $sql, '第三列不应被丢弃');
+});
+
+$runner->run('Regression - QueryBuilder max/min 作用于文本列不抛 TypeError', function ($t) {
+    $pdo = new \PDO('sqlite::memory:');
+    $pdo->exec('CREATE TABLE m (s TEXT)');
+    $pdo->exec("INSERT INTO m VALUES ('apple'),('cherry')");
+    $t->assertEquals('cherry', (new \db\QueryBuilder($pdo))->table('m')->max('s'));
+    $t->assertEquals('apple', (new \db\QueryBuilder($pdo))->table('m')->min('s'));
+});
+
+$runner->run('Regression - QueryBuilder limit(0) 返回零行', function ($t) {
+    $pdo = new \PDO('sqlite::memory:');
+    $pdo->exec('CREATE TABLE z (id INTEGER)');
+    $pdo->exec('INSERT INTO z VALUES (1),(2),(3)');
+    $t->assertEquals(0, count((new \db\QueryBuilder($pdo))->table('z')->limit(0)->fetchAll()));
+    $t->assertEquals(3, count((new \db\QueryBuilder($pdo))->table('z')->fetchAll()), '未设 limit 仍返回全量');
+});
+
+$runner->run('Regression - Connection::query/execute 支持 ? 位置占位符', function ($t) {
+    $pdo = new \PDO('sqlite::memory:');
+    $pdo->exec('CREATE TABLE pp (id INTEGER PRIMARY KEY, n INT)');
+    $pdo->exec('INSERT INTO pp (n) VALUES (42)');
+    $conn = new \db\Connection(['driver' => 'sqlite', 'database' => ':memory:']);
+    $rp = new \ReflectionProperty(\db\Connection::class, 'pdo');
+    $rp->setAccessible(true);
+    $rp->setValue($conn, $pdo);
+    $rows = $conn->query('SELECT * FROM pp WHERE n = ?', [42]);
+    $t->assertEquals(1, count($rows), '位置占位符应可绑定');
+    $t->assertEquals(1, $conn->execute('UPDATE pp SET n = ? WHERE id = ?', [7, 1]));
+});
+
+$runner->run('Regression - Model 构造函数经 mutator 写入', function ($t) {
+    $m = new class(['password' => 'plain']) extends \model\Model {
+        protected string $table = 'x';
+        protected array $fillable = ['password'];
+        protected function setPasswordAttribute(mixed $v): void { $this->attributes['password'] = 'H:' . $v; }
+    };
+    $t->assertEquals('H:plain', $m->getAttributes()['password'], '构造函数应触发 setXxxAttribute');
+});
+
+$runner->run('Regression - Controller::error 4xx 映射真实 HTTP 状态码', function ($t) {
+    $ctrl = new class extends \core\Controller {
+        public function t(string $m, int $c): \core\Response { return $this->error($m, $c); }
+    };
+    $t->assertEquals(404, $ctrl->t('nf', 404)->getStatusCode(), '404 应映射 HTTP 状态');
+    $t->assertEquals(200, $ctrl->t('biz', -1)->getStatusCode(), '业务自定义码保持 200');
+    $t->assertEquals(404, json_decode($ctrl->t('nf', 404)->getContent(), true)['code'], 'body 中业务 code 保留');
+});
+
+$runner->run('Regression - Application 加载 .env 与时区配置', function ($t) {
+    if (!defined('ROOT_PATH')) {
+        $t->assertTrue(true, 'ROOT_PATH 未定义，跳过');
+        return;
+    }
+    $envFile = ROOT_PATH . '.env';
+    $hadEnv = file_exists($envFile);
+    $backup = $hadEnv ? file_get_contents($envFile) : '';
+    try {
+        file_put_contents($envFile, "LP_AUDIT_APP_NAME=EnvFileApp\n");
+        $app = new \core\Application();
+        $t->assertEquals('EnvFileApp', $app->getConfig('app.name'), '.env 应生效');
+        $t->assertEquals('Asia/Shanghai', date_default_timezone_get(), 'app.timezone 应生效');
+    } finally {
+        if ($hadEnv) { file_put_contents($envFile, $backup); } else { @unlink($envFile); }
+        putenv('LP_AUDIT_APP_NAME');
+    }
+});
+
+$runner->run('Regression - db\Migration / db\Blueprint 可自动加载', function ($t) {
+    $t->assertTrue(class_exists(\db\Migration::class), 'Migration 定义在 Schema.php，应可自动加载');
+    $t->assertTrue(class_exists(\db\Blueprint::class));
+    $t->assertTrue(class_exists(\db\Seeder::class));
+});

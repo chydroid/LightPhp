@@ -41,6 +41,9 @@ class QueryBuilder
     /** @var int LIMIT 数量 */
     private int $limit = 0;
 
+    /** @var bool 是否显式调用 limit(0)（与「未设置 LIMIT」区分） */
+    private bool $limitIsZero = false;
+
     /** @var int OFFSET 偏移量 */
     private int $offset = 0;
 
@@ -163,6 +166,13 @@ class QueryBuilder
      */
     public function select(string|array $columns = '*'): self
     {
+        // 支持 select('id', 'name') 多参数写法（docs/orm-guide.md 主推形式）。
+        // 此前签名只接受一个参数，后续列被 PHP 静默丢弃
+        // （实测 select('id','name','email') 生成 SELECT `id`）。
+        if (func_num_args() > 1) {
+            $columns = array_map(static fn ($c): string => (string) $c, func_get_args());
+        }
+
         if (is_array($columns)) {
             foreach ($columns as $col) {
                 $this->validateColumnName($col);
@@ -432,6 +442,9 @@ class QueryBuilder
         if ($limit < 0) {
             throw new \InvalidArgumentException('Limit must be non-negative, got ' . $limit);
         }
+        // limit(0) 语义为「取 0 行」；buildSelect() 用 $limit > 0 判断，
+        // 导致 limit(0) 被当成「不限制」返回全表（实测 5 行全返回）。
+        $this->limitIsZero = $limit === 0;
         if ($offset < 0) {
             throw new \InvalidArgumentException('Offset must be non-negative, got ' . $offset);
         }
@@ -604,6 +617,8 @@ class QueryBuilder
             if ($this->offset > 0) {
                 $sql .= " OFFSET {$this->offset}";
             }
+        } elseif ($this->limitIsZero) {
+            $sql .= " LIMIT 0";
         }
 
         if ($this->forUpdate) {
@@ -822,12 +837,12 @@ class QueryBuilder
         }
     }
 
-    public function sum(string $column): float|array
+    public function sum(string $column): float|string|array
     {
         return $this->aggregate('SUM', $column, '__sum');
     }
 
-    public function avg(string $column): float|array
+    public function avg(string $column): float|string|array
     {
         return $this->aggregate('AVG', $column, '__avg');
     }
@@ -844,7 +859,7 @@ class QueryBuilder
      * @param string $alias 结果别名
      * @return float|array<int, array<string, mixed>>
      */
-    private function aggregate(string $func, string $column, string $alias): float|array
+    private function aggregate(string $func, string $column, string $alias): float|string|array
     {
         $this->assertNotRaw($func);
         $this->validateAggregateColumn($column);
@@ -896,8 +911,18 @@ class QueryBuilder
             return $result;
         }
 
+        // MAX/MIN 作用于文本列时结果是 string，直接返回会触发
+        // "Return value must be of type array|float, string returned"（实测 fatal）。
+        // SUM/AVG 保持数值语义；MAX/MIN 原样返回列值。
         $row = $rows[0] ?? null;
-        return is_array($row) ? ($row[$alias] ?? 0) : 0;
+        if (!is_array($row)) {
+            return 0;
+        }
+        $value = $row[$alias] ?? null;
+        if ($value === null) {
+            return 0;
+        }
+        return is_numeric($value) ? (float) $value : (string) $value;
     }
 
     public function max(string $column): mixed
@@ -1094,7 +1119,14 @@ class QueryBuilder
      */
     private function bindAndExecute(\PDOStatement $stmt, array $bindings): bool
     {
+        // 位置占位符（?）必须用 1 起始整数绑定。此前数字键 0 直接传给
+        // bindValue() 抛 ValueError，使文档主推的
+        // `query('... WHERE id = ?', [$id])` 完全不可用。
+        $out = [];
         foreach ($bindings as $key => $value) {
+            $out[is_int($key) ? $key + 1 : $key] = $value;
+        }
+        foreach ($out as $key => $value) {
             $paramType = match (true) {
                 $value === null => \PDO::PARAM_NULL,
                 is_bool($value) => \PDO::PARAM_BOOL,
@@ -1104,6 +1136,7 @@ class QueryBuilder
             };
             $stmt->bindValue($key, $value, $paramType);
         }
+        unset($out);
         return $stmt->execute();
     }
 
@@ -1128,6 +1161,7 @@ class QueryBuilder
         $this->groupBy = '';
         $this->having = [];
         $this->limit = 0;
+        $this->limitIsZero = false;
         $this->offset = 0;
         $this->joins = [];
         $this->forUpdate = false;

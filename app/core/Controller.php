@@ -98,11 +98,17 @@ class Controller
      */
     protected function error(string $message = 'error', int $code = -1, array $data = []): Response
     {
+        // 文档示例普遍用 `$this->error('未找到', 404)` 表达 HTTP 语义，
+        // 但此前 HTTP 状态恒为 200，401/403/404 对客户端与中间层全部不可见。
+        // 仅当 code 落在合法 HTTP 错误码区间时才映射为真实状态码，
+        // 业务自定义错误码（-1 / 10001 等）保持 200。
+        $status = ($code >= 400 && $code <= 599) ? $code : 200;
+
         return Response::json([
             'code' => $code,
             'message' => $message,
             'data' => $data
-        ]);
+        ], $status);
     }
 
     /**

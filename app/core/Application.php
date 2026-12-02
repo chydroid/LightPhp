@@ -58,7 +58,23 @@ class Application
         Container::setInstance($this->container);
         $this->router = new Router();
         $this->events = new EventDispatcher();
+
+        // 加载 .env：此前全项目从未调用 Env::load()，文档要求的
+        // `cp .env.example .env` 生产流程完全不生效
+        // （实测 APP_NAME/APP_DEBUG 均为默认值）。
+        if (defined('ROOT_PATH')) {
+            \core\Env::load(ROOT_PATH . '.env');
+        } elseif (defined('APP_PATH')) {
+            \core\Env::load(dirname(APP_PATH) . '/.env');
+        }
+
         $this->loadConfig();
+
+        // app.timezone 此前从未应用（实测 ini 仍为系统默认 PRC）。
+        $timezone = $this->getConfig('app.timezone');
+        if (is_string($timezone) && $timezone !== '') {
+            @date_default_timezone_set($timezone);
+        }
         $this->registerServices();
     }
 

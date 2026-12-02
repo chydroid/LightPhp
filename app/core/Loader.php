@@ -58,18 +58,36 @@ class Loader
                 // 防止路径遍历：验证解析后的真实路径仍在预期目录内
                 // 基路径必须补上目录分隔符，否则 ns/coreEvil 会被 ns/core 前缀匹配放行
                 $realBase = realpath($path);
-                $realFile = realpath($file);
-                if ($realBase === false || $realFile === false) {
+                if ($realBase === false) {
                     continue;
                 }
-                $realBase = rtrim($realBase, '/\\') . DIRECTORY_SEPARATOR;
-                if (!str_starts_with($realFile, $realBase)) {
-                    continue;
-                }
+                $realBase = rtrim($realBase, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR;
 
                 if (file_exists($file)) {
+                    // 目标文件存在才做 realpath 校验：不存在的文件 realpath() 返回 false，
+                    // 若在此处提前 continue，下方「多类同文件」回退分支将永远走不到。
+                    $realFile = realpath($file);
+                    if ($realFile === false || !str_starts_with($realFile, $realBase)) {
+                        continue;
+                    }
                     require $file;
                     return;
+                }
+
+
+                // 多类同文件：Blueprint/Migration/Seeder 定义在 db/Schema.php，
+                // PSR-4 找不到 db/Migration.php，裸引用 `new \db\Migration(...)`
+                // 会直接 Fatal（实测 bin/console migrate）。
+                if ($prefix === 'db\\') {
+                    // $relativeClass 已是类名（不含 .php），不能截断
+                    $short = $relativeClass;
+                    if (in_array($short, ['Blueprint', 'Migration', 'Seeder'], true)) {
+                        $schemaFile = APP_PATH . 'db/Schema.php';
+                        if (is_file($schemaFile)) {
+                            require_once $schemaFile;
+                            return;
+                        }
+                    }
                 }
             }
         }

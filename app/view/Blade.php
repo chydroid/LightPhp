@@ -195,6 +195,12 @@ class Blade
      */
     public function compileString(string $content): string
     {
+        // 先剥离 Blade 注释 {{-- ... --}}：此前完全没有处理该语法，
+        // 注释内的 `-- x --` 会被 {{ }} 的回显正则当成表达式编译，
+        // 直接产生 ParseError（实测 "unexpected identifier comment"）。
+        // 与 Laravel 一致：注释整体不输出任何内容。
+        $content = (string) preg_replace('/\{\{--.*?--\}\}/s', '', $content);
+
         // 先保护 verbatim 块，防止内部指令被编译
         $verbatimBlocks = [];
         $content = (string) preg_replace_callback(
@@ -257,8 +263,10 @@ class Blade
     private function compileEchos(string $content): string
     {
         $content = (string) preg_replace('/\{\!!\s*(.+?)\s*!!\}/s', '<?= $1 ?>', $content);
-        $content = (string) preg_replace('/\{\{\{\s*(.+?)\s*\}\}\}/s', '<?= htmlspecialchars((string) $1, ENT_QUOTES, \'UTF-8\') ?>', $content);
-        $content = (string) preg_replace('/\{\{(.+?)\}\}/s', '<?= htmlspecialchars((string) $1, ENT_QUOTES, \'UTF-8\') ?>', $content);
+        $content = (string) preg_replace('/\{\{\{\s*(.+?)\s*\}\}\}/s', '<?= htmlspecialchars((string) ($1), ENT_QUOTES, \'UTF-8\') ?>', $content);
+        // 表达式整体加括号：`{{ $a ? 'x' : $b }}` 若不括起，会被解析成
+        // `htmlspecialchars((string) $a ? ...)`，导致三元分支绕过转义（XSS）。
+        $content = (string) preg_replace('/\{\{(.+?)\}\}/s', '<?= htmlspecialchars((string) ($1), ENT_QUOTES, \'UTF-8\') ?>', $content);
         $content = (string) preg_replace_callback(
             '/@json\(((?:[^()]++|\((?1)\))*+)\)/s',
             fn ($m) => '<?= json_encode(' . $m[1] . ', JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP) ?>',
@@ -280,7 +288,6 @@ class Blade
             ['if',          '<?php if (',                            '): ?>'],
             ['elseif',      '<?php elseif (',                        '): ?>'],
             ['unless',      '<?php if (!(',                           ')): ?>'],
-            ['foreach',     '<?php foreach (',                        '): ?>'],
             ['for',         '<?php for (',                            '): ?>'],
             ['while',       '<?php while (',                           '): ?>'],
             ['isset',       '<?php if (isset(',                        ')): ?>'],
@@ -300,6 +307,10 @@ class Blade
         foreach ($balanced as [$directive, $prefix, $suffix]) {
             $content = $this->compileBalanced($content, $directive, $prefix, $suffix);
         }
+
+        // @foreach 单独编译：注入 $loop 元信息并保存/恢复父级 $loop。
+        // 此前只是裸 `foreach (...)`，文档承诺的 $loop->index 等全部不可用。
+        $content = $this->compileForeach($content);
 
         $statements = [
             '@endsection(?!\w)'              => '<?php $__blade->endSection(); ?>',
@@ -332,6 +343,189 @@ class Blade
         }
 
         return $content;
+    }
+
+    /**
+     * 编译 @foreach 并注入 $loop 元信息
+     *
+     * 编译产物保持原生 foreach 语义，仅额外维护 `$loop`：
+     *
+     * ```php
+     * <?php $__loopPrev1 = $loop ?? null; $__loopIter1 = $items;
+     *       $__loopCnt1 = is_array($__loopIter1) ? count($__loopIter1) : null; $__loopIdx1 = 0;
+     *       foreach ($__loopIter1 as $item):
+     *         $loop = new \view\Loop($__loopCnt1, $__loopIdx1, 1, $__loopPrev1); ?>
+     *   ...body...
+     * <?php $__loopIdx1++; endforeach; $loop = $__loopPrev1; unset(...); ?>
+     * ```
+     *
+     * 通过递归配对 `@endforeach` 支持嵌套循环：每层使用独立的变量名，
+     * 内层结束后恢复外层 `$loop`，因此 `$loop->parent` 可用。
+     *
+     * @param string $content 模板内容
+     * @return string 编译后的内容
+     */
+    private function compileForeach(string $content, ?int &$counter = null): string
+    {
+        // 计数器跨递归共享：嵌套 @foreach 必须使用不同的临时变量名，
+        // 否则内层会覆盖外层的 $loopPrev/$loopIter（实测嵌套循环读到父级 $loop 对象）
+        if ($counter === null) {
+            $counter = 0;
+        }
+        $result = '';
+        $offset = 0;
+        $len = strlen($content);
+
+        while (preg_match('/@foreach(?!\w)/', $content, $m, PREG_OFFSET_CAPTURE, $offset) === 1) {
+            $start = (int) $m[0][1];
+            $result .= substr($content, $offset, $start - $offset);
+
+            // 定位括号起点
+            $parenOpen = $start + strlen($m[0][0]);
+            while ($parenOpen < $len && ctype_space($content[$parenOpen])) {
+                $parenOpen++;
+            }
+            if (($content[$parenOpen] ?? '') !== '(') {
+                // 不是标准写法，原样输出该 token 并继续
+                $result .= substr($content, $start, $parenOpen - $start);
+                $offset = $parenOpen;
+                continue;
+            }
+
+            $parenClose = $this->findMatchingParen($content, $parenOpen);
+            if ($parenClose === null) {
+                $result .= substr($content, $start);
+                return $result;
+            }
+
+            $expr = trim(substr($content, $parenOpen + 1, $parenClose - $parenOpen - 1));
+            $afterOpen = $parenClose + 1;
+
+            $bodyEnd = $this->findMatchingEndforeach($content, $afterOpen);
+            if ($bodyEnd === null) {
+                $result .= substr($content, $start);
+                return $result;
+            }
+            [$bodyEndPos, $bodyEndLen] = $bodyEnd;
+
+            $body = substr($content, $afterOpen, $bodyEndPos - $afterOpen);
+            // 递归编译 body，保证嵌套 @foreach 各自注入 $loop
+            $bodyCompiled = $this->compileForeach($body, $counter);
+
+            // 只增强标准 `$items as $key => $value` / `$items as $value`
+            if (!preg_match('/^(.+?)\s+as\s+(?:\$([a-zA-Z_]\w*)\s*=>\s*)?\$([a-zA-Z_]\w*)$/s', $expr, $parts)) {
+                $result .= '<?php foreach (' . $expr . '): ?>' . $bodyCompiled . '<?php endforeach; ?>';
+                $offset = $bodyEndPos + $bodyEndLen;
+                continue;
+            }
+
+            $iterable = $parts[1];
+            $keyVar = $parts[2] ?? '';
+            $valueVar = $parts[3];
+            $n = $counter++;
+            $iterVar = "__loopIter{$n}";
+            $idxVar = "__loopIdx{$n}";
+            $cntVar = "__loopCnt{$n}";
+            $prevVar = "__loopPrev{$n}";
+
+            $asClause = $keyVar !== ''
+                ? "\${$keyVar} => \${$valueVar}"
+                : "\${$valueVar}";
+
+            // 数组可直接 count()；其他 Traversable 无法预知总数，count=null（last 恒 false）
+            // 初始化放在独立块，保证原生 `<?php foreach (` 形态保留（测试/文档均依赖该形态）
+            $open = '<?php '
+                . "\${$prevVar} = \$loop ?? null; "
+                . "\${$iterVar} = ({$iterable}); "
+                . "\${$cntVar} = is_array(\${$iterVar}) ? count(\${$iterVar}) : null; "
+                . "\${$idxVar} = 0; ?>"
+                . "<?php foreach (\${$iterVar} as {$asClause}): "
+                . "\$loop = new \\view\\Loop(\${$cntVar}, \${$idxVar}, \${$prevVar} === null ? 1 : 2, \${$prevVar}); ?>";
+            $close = '<?php '
+                . "\${$idxVar}++; "
+                . "endforeach; "
+                . "\$loop = \${$prevVar}; "
+                . "unset(\${$prevVar}, \${$iterVar}, \${$cntVar}, \${$idxVar}); ?>";
+
+            $result .= $open . $bodyCompiled . $close;
+            $offset = $bodyEndPos + $bodyEndLen;
+        }
+
+        $result .= substr($content, $offset);
+        return $result;
+    }
+
+    /**
+     * 从指定 '(' 位置找到配对的 ')'（跳过引号内的括号与转义）
+     *
+     * @param string $content 内容
+     * @param int $openPos '(' 的字节位置
+     * @return int|null ')' 的位置；不闭合时返回 null
+     */
+    private function findMatchingParen(string $content, int $openPos): ?int
+    {
+        $len = strlen($content);
+        $depth = 0;
+        $quote = null;
+
+        for ($i = $openPos; $i < $len; $i++) {
+            $ch = $content[$i];
+            if ($quote !== null) {
+                if ($ch === '\\') {
+                    $i++;
+                    continue;
+                }
+                if ($ch === $quote) {
+                    $quote = null;
+                }
+                continue;
+            }
+            if ($ch === '"' || $ch === "'") {
+                $quote = $ch;
+                continue;
+            }
+            if ($ch === '(') {
+                $depth++;
+            } elseif ($ch === ')') {
+                $depth--;
+                if ($depth === 0) {
+                    return $i;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * 从 @foreach 之后找到配对的 @endforeach（感知嵌套）
+     *
+     * @param string $content 内容
+     * @param int $fromPos 搜索起点（@foreach(...) 之后）
+     * @return array{0: int, 1: int}|null [位置, token 长度]
+     */
+    private function findMatchingEndforeach(string $content, int $fromPos): ?array
+    {
+        $depth = 0;
+        $offset = $fromPos;
+
+        while (preg_match('/@(foreach|endforeach)(?!\w)/', $content, $m, PREG_OFFSET_CAPTURE, $offset) === 1) {
+            $pos = (int) $m[0][1];
+            $token = $m[1][0];
+            $len = strlen($m[0][0]);
+
+            if ($token === 'foreach') {
+                $depth++;
+            } else {
+                if ($depth === 0) {
+                    return [$pos, $len];
+                }
+                $depth--;
+            }
+            $offset = $pos + $len;
+        }
+
+        return null;
     }
 
     /**
@@ -570,8 +764,27 @@ class Blade
         $this->sections['__layout'] = $layout;
     }
 
-    public function startSection(string $name): void
+    /**
+     * 开始区块
+     *
+     * 支持两种写法：
+     *   @section('title') ... @endsection      —— 典型块形式（开缓冲区）
+     *   @section('title', '首页')              —— 内联形式（立即写值，不开缓冲区）
+     *
+     * 此前只声明了单个 $name 参数，文档承诺的内联形式
+     * `@section('title', '首页')` 会把第二个参数静默丢弃并遗留一个未关闭的输出缓冲区
+     * （实测 @yield('title') 为空且 ob 层级 +1）。
+     *
+     * @param string $name 区块名
+     * @param string|null $value 内联内容；为 null 时进入块模式
+     */
+    public function startSection(string $name, ?string $value = null): void
     {
+        if ($value !== null) {
+            // 内联形式：与 Laravel 一致，直接定义内容，不进入缓冲区
+            $this->sections[$name] = $value;
+            return;
+        }
         $this->stack[] = $name;
         ob_start();
     }

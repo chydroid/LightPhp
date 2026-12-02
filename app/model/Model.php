@@ -39,7 +39,12 @@ class Model implements \JsonSerializable
 
     public function __construct(array $attributes = [])
     {
-        $this->attributes = $attributes;
+        // 必须经 setAttribute()：直接赋值会绕过修改器（setXxxAttribute），
+        // 实测 new User(['password' => 'plain']) 把明文写入 attributes，
+        // 而 create()/属性赋值路径均已正确触发修改器。
+        foreach ($attributes as $key => $value) {
+            $this->setAttribute((string) $key, $value);
+        }
     }
 
     public static function setDb(\db\Connection $db): void

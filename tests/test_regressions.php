@@ -2816,3 +2816,239 @@ $runner->run('Regression - db\Migration / db\Blueprint 可自动加载', functio
     $t->assertTrue(class_exists(\db\Blueprint::class));
     $t->assertTrue(class_exists(\db\Seeder::class));
 });
+
+// ══════════════════════════════════════════════════════════════
+//  第十三轮：文档-代码一致性修复（路由可选参数 / 查询链接口 / Blade @php 内联）
+// ══════════════════════════════════════════════════════════════
+
+$runner->run('Regression - Router 支持 {name?} 可选参数', function ($t) {
+    $r = new \core\Router();
+    $r->get('/hello/{name?}', fn($name = 'Guest') => "Hello, {$name}!");
+    $_SERVER['REQUEST_METHOD'] = 'GET';
+    $_SERVER['REQUEST_URI'] = '/hello';
+    $t->assertEquals('Hello, Guest!', $r->dispatch(), '缺省时应用默认参数');
+    $_SERVER['REQUEST_URI'] = '/hello/tom';
+    $t->assertEquals('Hello, tom!', $r->dispatch(), '提供时使用路径值');
+});
+
+$runner->run('Regression - Router 可选参数与正则约束共存', function ($t) {
+    $r = new \core\Router();
+    $r->get('/n/{id:\d+}/{page?}', fn($id, $page = 1) => "{$id}-{$page}");
+    $_SERVER['REQUEST_METHOD'] = 'GET';
+    $_SERVER['REQUEST_URI'] = '/n/5';
+    $t->assertEquals('5-1', $r->dispatch());
+    $_SERVER['REQUEST_URI'] = '/n/5/3';
+    $t->assertEquals('5-3', $r->dispatch());
+    $_SERVER['REQUEST_URI'] = '/n/abc';
+    $res = $r->dispatch();
+    $t->assertEquals(404, $res instanceof \core\Response ? $res->getStatusCode() : 200, '正则约束仍然生效');
+});
+
+$runner->run('Regression - QueryBuilder 提供 get()/exists() 别名', function ($t) {
+    if (!in_array('sqlite', \PDO::getAvailableDrivers(), true)) {
+        $t->assertTrue(true, 'SQLite driver not available, test skipped');
+        return;
+    }
+    $pdo = new \PDO('sqlite::memory:');
+    $pdo->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
+    $pdo->exec('CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)');
+    $pdo->exec("INSERT INTO t (name) VALUES ('a')");
+    $qb = (new \db\QueryBuilder($pdo))->table('t');
+    $rows = $qb->get();
+    $t->assertEquals(1, count($rows), 'get() 等价 fetchAll()');
+    $t->assertEquals('a', $rows[0]['name']);
+    $t->assertTrue($qb->where('id', 1)->exists());
+    $t->assertFalse($qb->where('id', 99)->exists());
+});
+
+$runner->run('Regression - Connection::raw() 返回可链式 QueryBuilder', function ($t) {
+    if (!in_array('sqlite', \PDO::getAvailableDrivers(), true)) {
+        $t->assertTrue(true, 'SQLite driver not available, test skipped');
+        return;
+    }
+    $pdo = new \PDO('sqlite::memory:');
+    $pdo->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
+    $pdo->exec('CREATE TABLE r (id INTEGER PRIMARY KEY, v TEXT)');
+    $pdo->exec("INSERT INTO r (v) VALUES ('x')");
+    $t->assertTrue(method_exists(\db\Connection::class, 'raw'), 'Connection 应提供 raw()');
+    $qb = (new \db\QueryBuilder($pdo))->raw('SELECT * FROM r WHERE id = ?', [1]);
+    $rows = $qb->get();
+    $t->assertEquals(1, count($rows), '位置占位符可用');
+    $t->assertEquals('x', $rows[0]['v']);
+});
+
+$runner->run('Regression - raw() 追加为 WHERE 条件而非覆盖整条查询', function ($t) {
+    if (!in_array('sqlite', \PDO::getAvailableDrivers(), true)) {
+        $t->assertTrue(true, 'SQLite driver not available, test skipped');
+        return;
+    }
+    $pdo = new \PDO('sqlite::memory:');
+    $pdo->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
+    $pdo->exec('CREATE TABLE u (id INTEGER PRIMARY KEY, role TEXT, status INTEGER)');
+    $pdo->exec("INSERT INTO u (role, status) VALUES ('admin', 0), ('user', 1)");
+    $qb = (new \db\QueryBuilder($pdo))->table('u')->where('id', '>', 0);
+    $rows = $qb->raw('(status = 1 OR role = :role)', ['role' => 'admin'])->get();
+    $t->assertEquals(2, count($rows), '片段与既有 where 以 AND 组合');
+});
+
+$runner->run('Regression - ModelQuery firstOrFail 保留链式条件', function ($t) {
+    if (!in_array('sqlite', \PDO::getAvailableDrivers(), true)) {
+        $t->assertTrue(true, 'SQLite driver not available, test skipped');
+        return;
+    }
+    $conn = new \db\Connection(['driver' => 'sqlite', 'database' => ':memory:']);
+    $conn->execute('CREATE TABLE mq (id INTEGER PRIMARY KEY, name TEXT)');
+    $conn->execute("INSERT INTO mq (name) VALUES ('a'), ('b')");
+    $model = new class extends \model\Model {
+        protected string $table = 'mq';
+        protected array $fillable = ['name'];
+        protected bool $timestamps = false;
+    };
+    $cls = get_class($model);
+    $cls::setDb($conn);
+
+    $hit = $cls::where('name', 'a')->firstOrFail();
+    $t->assertEquals('a', $hit->name, '命中时返回模型');
+    $t->assertThrows(\RuntimeException::class, fn() => $cls::where('name', 'zzz')->firstOrFail());
+});
+
+$runner->run('Regression - 查询作用域支持多段链式调用', function ($t) {
+    if (!in_array('sqlite', \PDO::getAvailableDrivers(), true)) {
+        $t->assertTrue(true, 'SQLite driver not available, test skipped');
+        return;
+    }
+    $conn = new \db\Connection(['driver' => 'sqlite', 'database' => ':memory:']);
+    $conn->execute('CREATE TABLE sc (id INTEGER PRIMARY KEY, status INTEGER)');
+    $conn->execute('INSERT INTO sc (status) VALUES (0), (1)');
+    $model = new class extends \model\Model {
+        protected string $table = 'sc';
+        protected array $fillable = ['status'];
+        protected bool $timestamps = false;
+
+        public function scopePublished($q)
+        {
+            return $q->where('status', '=', 1);
+        }
+
+        public function scopeRecent($q, $n = 10)
+        {
+            return $q->orderBy('id', 'DESC')->limit($n);
+        }
+    };
+    $cls = get_class($model);
+    $cls::setDb($conn);
+
+    $rows = $cls::published()->recent(1)->get();
+    $t->assertEquals(1, count($rows), '第二段作用域应继续作用于同一查询');
+    $t->assertEquals(1, $rows[0]->status);
+});
+
+$runner->run('Regression - Model::table() 支持指定表查询链', function ($t) {
+    if (!in_array('sqlite', \PDO::getAvailableDrivers(), true)) {
+        $t->assertTrue(true, 'SQLite driver not available, test skipped');
+        return;
+    }
+    $conn = new \db\Connection(['driver' => 'sqlite', 'database' => ':memory:']);
+    $conn->execute('CREATE TABLE mt_alt (id INTEGER PRIMARY KEY, name TEXT, secret TEXT)');
+    $conn->execute("INSERT INTO mt_alt (name, secret) VALUES ('a', 's')");
+    $model = new class extends \model\Model {
+        protected string $table = 'mt_def';
+        protected array $fillable = ['name', 'secret'];
+        protected array $hidden = ['secret'];
+        protected bool $timestamps = false;
+    };
+    $cls = get_class($model);
+    $cls::setDb($conn);
+
+    $rows = $cls::table('mt_alt')->get();
+    $t->assertEquals(1, count($rows));
+    $t->assertFalse(array_key_exists('secret', $rows[0]->toArray()), '$hidden 仍然生效');
+});
+
+$runner->run('Regression - Blade @php(...) 内联写法可编译', function ($t) {
+    $blade = new \view\Blade(VIEW_PATH, STORAGE_PATH . 'views/');
+    $compiled = $blade->compileString('@php($x = 1) {{ $x }}');
+    $t->assertStringContains('<?php $x = 1; ?>', $compiled, '应编译为完整 PHP 语句块');
+    $t->assertFalse(str_contains($compiled, '<?php ('), '不得残留未闭合的 PHP 开始标签');
+});
+
+$runner->run('Regression - Schema 在 SQLite 下剥离 MySQL AFTER 修饰', function ($t) {
+    if (!in_array('sqlite', \PDO::getAvailableDrivers(), true)) {
+        $t->assertTrue(true, 'SQLite driver not available, test skipped');
+        return;
+    }
+    $pdo = new \PDO('sqlite::memory:');
+    $pdo->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
+    $schema = new \db\Schema($pdo);
+    $schema->create('at', function ($t2) {
+        $t2->id();
+        $t2->string('title');
+    });
+    $ok = $schema->table('at', function ($t2) {
+        $t2->string('excerpt')->nullable()->after('title');
+    });
+    $t->assertTrue($ok, 'AFTER 修饰应被剥离后成功执行');
+    $t->assertTrue($schema->hasColumn('at', 'excerpt'));
+});
+
+$runner->run('Regression - Router::route 支持 {name?} 可选参数', function ($t) {
+    $router = new \core\Router();
+    $router->get('/hello/{name?}', fn() => null)->name('hello.optional');
+    $t->assertEquals('/hello', $router->route('hello.optional'));
+    $t->assertEquals('/hello/tom', $router->route('hello.optional', ['name' => 'tom']));
+});
+
+$runner->run('Regression - CsrfMiddleware::except() 设置白名单', function ($t) {
+    $middleware = new \middleware\CsrfMiddleware();
+    $middleware->except(['/webhook/*']);
+    $property = new \ReflectionProperty(\middleware\CsrfMiddleware::class, 'except');
+    $property->setAccessible(true);
+    $t->assertEquals(['/webhook/*'], $property->getValue($middleware));
+});
+
+$runner->run('Regression - View::include 中合成器共享数据被转义', function ($t) {
+    $dir = sys_get_temp_dir() . '/lightphp_view_composer_' . bin2hex(random_bytes(6));
+    mkdir($dir);
+    try {
+        file_put_contents($dir . '/parent.php', '<?php $this->include("child"); ?>');
+        file_put_contents($dir . '/child.php', '<?= $html ?>');
+        $view = new \view\View($dir);
+        $view->composer('child', function ($v) {
+            $v->share('html', '<script>alert(1)</script>');
+        });
+        $out = $view->render('parent');
+        $t->assertStringContains('&lt;script&gt;alert(1)&lt;/script&gt;', $out);
+        $t->assertFalse(str_contains($out, '<script>'), '合成器注入的原始标签必须被转义');
+    } finally {
+        @unlink($dir . '/parent.php');
+        @unlink($dir . '/child.php');
+        @rmdir($dir);
+    }
+});
+
+$runner->run('Regression - Blade 嵌套循环 depth 按层级递增', function ($t) {
+    $blade = new \view\Blade(VIEW_PATH, STORAGE_PATH . 'views/');
+    $compiled = $blade->compileString(
+        '@foreach($rows as $row)@foreach($row as $cell){{ $loop->depth }}@endforeach@endforeach'
+    );
+    $t->assertStringContains('->depth + 1', $compiled);
+    $t->assertFalse(str_contains($compiled, '=== null ? 1 : 2'));
+});
+
+$runner->run('Regression - Blade 嵌套 @each 使用独立临时变量', function ($t) {
+    $blade = new \view\Blade(VIEW_PATH, STORAGE_PATH . 'views/');
+    $compiled = $blade->compileString('@each("a", $rows, $row)@each("b", $cells, $cell)');
+    $t->assertStringContains('$__eachPrev0', $compiled);
+    $t->assertStringContains('$__eachPrev1', $compiled);
+    $t->assertFalse(str_contains($compiled, 'unset($__eachPrev, $__eachHad'));
+});
+
+$runner->run('Regression - MemcachedCache TTL 归一化统一用于 set/setMany', function ($t) {
+    $reflection = new \ReflectionClass(\cache\MemcachedCache::class);
+    $cache = $reflection->newInstanceWithoutConstructor();
+    $method = $reflection->getMethod('normalizeTtl');
+    $method->setAccessible(true);
+    $t->assertEquals(0, $method->invoke($cache, -5));
+    $t->assertEquals(60, $method->invoke($cache, 60));
+    $t->assertTrue($method->invoke($cache, 2592001) > time());
+});

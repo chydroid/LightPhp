@@ -125,6 +125,48 @@ class ModelQuery
     }
 
     /**
+     * 取第一行，无结果时抛异常
+     *
+     * 与静态 `Model::firstOrFail()` 语义一致，但保留当前查询链的 where 条件
+     * （静态版本会丢失链式条件，只返回全表第一条）。docs/api.md 的
+     * `User::where(...)->firstOrFail()` 依赖此方法。
+     *
+     * @return \model\Model 模型实例
+     * @throws \RuntimeException 当没有匹配行时
+     */
+    public function firstOrFail(): \model\Model
+    {
+        $model = $this->first();
+        if ($model === null) {
+            throw new \RuntimeException('No ' . $this->modelClass . ' record found');
+        }
+        return $model;
+    }
+
+    /**
+     * 执行查询并返回模型集合（`fetchAll()` 的别名）
+     *
+     * docs/orm-guide.md、docs/security.md 长期使用 `->get()` 作为终结方法，
+     * 与 Laravel 习惯一致。语义等同于 fetchAll()。
+     *
+     * @return list<\model\Model> 模型实例列表
+     */
+    public function get(): array
+    {
+        return $this->fetchAll();
+    }
+
+    /**
+     * 判断是否存在匹配行
+     *
+     * @return bool 有匹配行返回 true
+     */
+    public function exists(): bool
+    {
+        return $this->query->count() > 0;
+    }
+
+    /**
      * 分页；items 已 hydrate 成模型实例
      *
      * @param int $perPage 每页条数
@@ -175,6 +217,23 @@ class ModelQuery
      */
     public function __call(string $name, array $args): mixed
     {
+        if (!method_exists($this->query, $name)) {
+            // 查询作用域链式调用：`Post::published()->recent()`。
+            // 第 1 段作用域返回 ModelQuery，第 2 段会被转发到 QueryBuilder，
+            // 而 QueryBuilder 不认识 scopeRecent() —— 此前直接抛
+            // BadMethodCallException，docs 里的多段作用域示例全部不可用。
+            // 这里在同一查询实例上继续应用后续作用域。
+            $scope = 'scope' . ucfirst($name);
+            $instance = new $this->modelClass();
+            if (method_exists($instance, $scope)) {
+                $result = $instance->{$scope}($this->query, ...$args);
+                if ($result instanceof QueryBuilder) {
+                    return new self($result, $this->modelClass);
+                }
+                return $result;
+            }
+        }
+
         $result = $this->query->{$name}(...$args);
         if ($result instanceof QueryBuilder) {
             return new self($result, $this->modelClass);

@@ -210,6 +210,22 @@ class Model implements \JsonSerializable
         return $query->where($column, $operator);
     }
 
+    /**
+     * 以静态方式指定数据表并开始查询链
+     *
+     * `User::table('users_archive')->select('id')->fetchAll()`
+     * 用于在不新建模型类的前提下复用模型的 $hidden/$casts（docs/api.md 示例）。
+     *
+     * @param string $table 表名
+     * @return ModelQuery 模型感知查询链
+     */
+    public static function table(string $table): ModelQuery
+    {
+        $instance = static::makeQueryInstance();
+        $query = $instance->newQuery()->table($table);
+        return new ModelQuery($query, static::class);
+    }
+
     public static function create(array $data): int|string
     {
         $instance = static::makeQueryInstance();

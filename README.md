@@ -8,10 +8,10 @@
 
 [![PHP Version](https://img.shields.io/badge/PHP-8.0%2B-777BB4?style=for-the-badge&logo=php&logoColor=white)](https://www.php.net)
 [![License](https://img.shields.io/badge/license-MIT-22c55e?style=for-the-badge)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-1340%2F1340%20passing-06b6d4?style=for-the-badge&logo=checkmarx)](tests/run_tests.php)
+[![Tests](https://img.shields.io/badge/tests-1376%2F1376%20passing-06b6d4?style=for-the-badge&logo=checkmarx)](tests/run_tests.php)
 [![Zero Dependencies](https://img.shields.io/badge/zero%20dependencies-no%20composer%20required-f97316?style=for-the-badge)](https://github.com/chydroid/lightphp)
 
-> **1340 项断言全部通过**，经过 12 轮系统性缺陷审计（每轮均附最小复现与回归测试）。
+> **1376 项断言全部通过**，经过 13 轮系统性缺陷审计（每轮均附最小复现与回归测试）。
 > 本文档同时如实描述框架的**能力边界**——包括它不擅长什么、以及几处需要你主动留意的陷阱。
 > 请先阅读 [使用前必读](#使用前必读) 再动手。
 
@@ -64,7 +64,7 @@ LightPHP 是一个面向 PHP 8.0+ 的全栈 MVC 框架，**无需 Composer 即�
 
 | 维度 | LightPHP | Laravel | ThinkPHP |
 |------|----------|---------|----------|
-| 核心规模 | **约 1.87 万行 / 89 个 PHP 文件**（`app/core/` 47 个） | 数十万行 | 数万行 + 大量 trait/门面 |
+| 核心规模 | **约 1.9 万行 / 87 个 PHP 文件**（`app/core/` 47 个） | 数十万行 | 数万行 + 大量 trait/门面 |
 | 调试链路深度 | 路由 → 中间件 → 控制器，**3 层** | 引导 → Kernel → Pipeline → 路由 → 控制器 → 容器解析 | 应用 → 调度 → 路由 → 控制器 |
 | 出问题时的定位方式 | **通读相关类即可**（单文件 100–1100 行） | 需熟悉框架内部约定 | 需熟悉框架内部约定 |
 | 二次开发冲突 | 改业务目录，不动核心 | 改业务目录，动核心需继承/覆写 | 类似 |
@@ -97,7 +97,7 @@ LightPHP 是一个面向 PHP 8.0+ 的全栈 MVC 框架，**无需 Composer 即�
 | 开发服务器 | `php bin/console serve [port]` | `php artisan serve` | `php think run` |
 | 配置缓存 | `config:cache` / `config:clear` | 同名 | 有类似命令 |
 | 脚手架 | `make:model` / `make:controller` / `make:middleware` / `make:migration` | 同名，另有 `make:request` 等 | `think make:*` |
-| 测试 | `php tests/run_tests.php`（自研 runner，**1340 断言**） | PHPUnit（需安装） | PHPUnit（需安装） |
+| 测试 | `php tests/run_tests.php`（自研 runner，**1376 断言**） | PHPUnit（需安装） | PHPUnit（需安装） |
 | 依赖安装 | **无需** | `composer install` | `composer install` |
 
 ---
@@ -308,15 +308,23 @@ class User extends Model
     protected array  $hidden   = ['password'];
     protected array  $casts    = ['created_at' => 'datetime'];
     protected bool   $timestamps = true;   // 表无 created_at/updated_at 列时设为 false
+
+    // 密码修改器：构造函数、create、update、属性赋值都会经过这里
+    protected function setPasswordAttribute(mixed $value): void
+    {
+        if ($value !== null && $value !== '') {
+            $this->attributes['password'] = password_hash((string) $value, PASSWORD_DEFAULT);
+        }
+    }
 }
 ```
 
 ```php
-// 创建
+// 创建（模型类里定义 setPasswordAttribute() 即可自动哈希，见上）
 $user = User::create([
     'name'     => 'Tom',
     'email'    => 'tom@example.com',
-    'password' => Hash::make('secret'),   // 框架不自动哈希，需自行 Hash::make()
+    'password' => 'secret',   // 由修改器自动 password_hash，不要再次 Hash::make()
 ]);
 
 // 查询（find/first/paginate 返回 Model 实例，$hidden 自动生效）
@@ -428,7 +436,7 @@ $validData = $validator->validated();
 | 简单路由请求 | ~2–4 ms |
 | 单次数据库查询 + 渲染 | ~8–15 ms |
 | 内存占用（单次请求） | ~1.5–3 MB |
-| 自动加载文件数 | 核心 50+ 个类 |
+| 自动加载文件数 | 核心 47 个类 |
 
 > 实际表现取决于服务器配置、数据库延迟与业务复杂度。
 
@@ -603,13 +611,13 @@ LightPHP 内置了完整的安全机制：
 - **路径遍历防护**：文件操作严格校验路径
 - **会话安全**：Cookie 支持 `HttpOnly`、`Secure`、`SameSite` 标志
 
-框架通过 **1340 项断言**保障核心组件稳定性：
+框架通过 **1376 项断言**保障核心组件稳定性：
 
 ```bash
-php tests/run_tests.php   # 1340/1340 断言通过
+php tests/run_tests.php   # 1376/1376 断言通过
 ```
 
-> 审计发现的历史缺陷与修复记录见 [CHANGELOG.md](CHANGELOG.md)，逐轮审计报告见 [docs/AUDIT_REPORT.md](docs/AUDIT_REPORT.md)。
+> 审计发现的历史缺陷与修复记录见 [CHANGELOG.md](CHANGELOG.md)。逐轮审计报告只保留在本地（`docs/AUDIT_REPORT.md` 已加入 `.gitignore`，不再随仓库发布）。
 
 ---
 

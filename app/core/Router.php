@@ -323,20 +323,25 @@ class Router
 
         $uri = $this->namedRoutes[$name]['uri'];
 
-        // 用与 addRoute 一致的 brace-matching 解析参数占位符，支持自定义正则中含 {}（如 {id:[0-9]{3}}）
+        // 用与 addRoute 一致的 brace-matching 解析参数占位符，支持自定义正则中含 {}（如 {id:[0-9]{3}}）与可选标记 {name?}
         $uri = preg_replace_callback(
-            '/\{([a-zA-Z_][a-zA-Z0-9_]*)(?::((?:[^{}]|\{[^{}]*\})*))?\}/',
+            '/\{([a-zA-Z_][a-zA-Z0-9_]*)(\?)?(?::((?:[^{}]|\{[^{}]*\})*))?\}/',
             function ($m) use ($parameters) {
                 $key = $m[1];
-                if (!array_key_exists($key, $parameters)) {
-                    throw new \RuntimeException("Missing required parameter [{$key}] for route [{$m[0]}].");
+                if (array_key_exists($key, $parameters)) {
+                    return \urlencode((string) $parameters[$key]);
                 }
-                return \urlencode((string) $parameters[$key]);
+                if (($m[2] ?? '') === '?') {
+                    return '';
+                }
+                throw new \RuntimeException("Missing required parameter [{$key}] for route [{$m[0]}].");
             },
             $uri
         );
 
-        return $uri;
+        // 可选参数缺失时会出现重复斜杠或尾部斜杠，统一归一化。
+        $uri = preg_replace('#/{2,}#', '/', $uri);
+        return $uri === '/' ? '/' : rtrim($uri, '/');
     }
 
     /**
@@ -699,6 +704,24 @@ class Router
                 // 提取参数定义
                 $paramDef = substr($pattern, $bracePos + 1, $paramEnd - $bracePos - 1);
 
+                // 可选参数：`{name?}` 表示该段可以缺省（Laravel 惯用写法，
+                // docs/guide.md 长期示例写法）。编译为
+                // `(?<name>...)?`，并把前导斜杠一起纳入可选范围，
+                // 否则 /hello 会留下一个悬空 `/` 无法匹配。
+                $isOptional = str_ends_with($paramDef, '?');
+                if ($isOptional) {
+                    $paramDef = rtrim($paramDef, '?');
+                }
+                $optionalPrefix = '';
+                if ($isOptional) {
+                    // 若已编译尾部是字面斜杠，把它挪进可选组
+                    $quotedSlash = preg_quote('/', '~');
+                    if (str_ends_with($compiled, $quotedSlash)) {
+                        $compiled = substr($compiled, 0, -strlen($quotedSlash));
+                        $optionalPrefix = $quotedSlash;
+                    }
+                }
+
                 if (str_contains($paramDef, ':')) {
                     [$paramName, $customRegex] = explode(':', $paramDef, 2);
                     if (!preg_match('/^[a-zA-Z_][a-zA-Z0-9_]*$/', $paramName)) {
@@ -709,14 +732,16 @@ class Router
                     if (strlen($customRegex) > 64) {
                         throw new \InvalidArgumentException("Route regex too long for parameter '{$paramName}'");
                     }
-                    $compiled .= "(?<{$paramName}>" . str_replace('~', '\~', $customRegex) . ")";
+                    $chunk = "(?<{$paramName}>" . str_replace('~', '\~', $customRegex) . ")";
+                    $compiled .= $isOptional ? '(' . $optionalPrefix . $chunk . ')?' : $optionalPrefix . $chunk;
                 } else {
                     if (!preg_match('/^[a-zA-Z_][a-zA-Z0-9_]*$/', $paramDef)) {
                         $compiled .= preg_quote('{' . $paramDef . '}', '~');
                         $offset = $paramEnd + 1;
                         continue;
                     }
-                    $compiled .= "(?<{$paramDef}>[^/]+)";
+                    $chunk = "(?<{$paramDef}>[^/]+)";
+                    $compiled .= $isOptional ? '(' . $optionalPrefix . $chunk . ')?' : $optionalPrefix . $chunk;
                 }
 
                 $offset = $paramEnd + 1;
@@ -744,6 +769,12 @@ class Router
             foreach ($matches as $key => $value) {
                 // 只收集命名参数（字符串 key），不收集数字 key（整体匹配）
                 if (!is_string($key)) {
+                    continue;
+                }
+                // 可选参数缺省时，PCRE 会给出空字符串；转成 null，
+                // 让闭包/控制器的默认参数（fn($name = 'Guest')）真正生效。
+                if ($value === '') {
+                    $params[$key] = null;
                     continue;
                 }
                 // urldecode 值，避免控制器收到 %20 等编码后的值

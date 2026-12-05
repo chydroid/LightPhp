@@ -194,7 +194,9 @@ $posts = $user->posts();     // ⚡ 从缓存取
 
 > 💡 **模型 ≈ 数据库表的 PHP 对象**。操作模型就是操作数据库记录，不再需要手写 SQL。
 
-> ⚠️ **返回值说明**：`Model::find($id)` / `Model::findBy(...)` 返回 **模型实例**（支持 `$user->id` 的属性访问）；`Model::where(...)->fetchAll()` / `->fetch()` / `->first()` 返回的是 **关联数组**（可使用 `$row['id']`）。需要把模型转为数组请调用 `->toArray()`。
+> ⚠️ **返回值说明**：`Model::find($id)` / `Model::findBy(...)` / `Model::where(...)->fetch()` / `->first()` / `->fetchAll()` / `->get()` **全部返回模型实例**（支持 `$user->id` 属性访问与 `->toArray()`）。`$hidden` / `$casts` 自动生效，可直接 `json_encode()`。
+>
+> 只有显式调用 `->toBase()`（返回裸 `\db\QueryBuilder`）时才拿到关联数组；此时用 `Model::visibleOnly($rows)` 过滤敏感字段，或用 `Model::hydrate($rows)` 转回模型。
 >
 > 同时，`Model` 的大部分方法也可通过 `__callStatic` 静态调用（如 `User::find(1)` 等价于 `(new User())->find(1)`），仅 `setDb`、`eagerLoad`、`deleteById` 是真正的静态方法。
 
@@ -231,7 +233,7 @@ class User extends Model
 ### 查询——读取数据
 
 ```php
-// 查询所有记录（返回二维数组）
+// 查询所有记录（返回 Model[]）
 $users = User::all();
 
 // 根据主键查询单条记录（返回模型实例或 null）
@@ -246,7 +248,7 @@ $users = User::where('status', '=', 1)      // status = 1
 // 获取单条记录
 $user = User::where('email', '=', 'test@example.com')->fetch();
 
-// 聚合查询
+// 聚合查询（聚合方法返回标量，不是模型）
 $count = User::where('status', '=', 1)->count();        // 计数
 $total = User::where('type', '=', 'product')->sum('price'); // 求和
 $avg   = User::avg('score');                              // 平均值
@@ -265,9 +267,10 @@ $result = User::where('status', '=', 1)->paginate(15, 1);
 $userId = User::create([
     'username' => 'john',
     'email'    => 'john@example.com',
-    'password' => Hash::make('secret123'),
+    'password' => 'secret123',   // 模型定义 setPasswordAttribute() 时自动哈希
 ]);
 // 返回新记录的 ID
+// ⚠️ 若模型已定义密码修改器，不要再套一层 Hash::make()，否则会被二次哈希
 
 // 方式二：new 实例 + save()
 $user = new User();
@@ -298,10 +301,7 @@ $user->save();  // 自动判断是插入还是更新
 // 主键删除（实例方法）
 (new User())->delete(1);
 
-// 静态调用方式（通过 __callStatic 转发到实例）
-User::delete(1);
-
-// 静态快捷方式 deleteById
+// 静态快捷方式（delete() 本身是实例方法，静态调用会报错）
 User::deleteById(1);
 
 // 条件删除（⚠️ 必须带 WHERE 条件）
@@ -324,16 +324,21 @@ User::whereBetween('age', 18, 60)->fetchAll();
 // OR 条件组（每项一个条件，operator 可省略默认为 =）
 User::whereOr(['status' => 0, 'role' => ['=', 'admin']])->fetchAll();
 
-// 原生 SQL（需谨慎使用）
+// 原生 WHERE 片段（已有 where 时 raw() 作为附加条件 AND 组合）
 User::where('id', '>', 0)
     ->raw('(status = 1 OR role = :role)', ['role' => 'admin'])
     ->fetchAll();
 
-// JOIN 联表查询
+// 指定表（复用模型的 $hidden/$casts）
+User::table('users_archive')
+    ->select(['id', 'name'])
+    ->get();
+
+// JOIN 联表查询（select 只接受「表.列」，不支持 as 别名）
 User::table('users')
-    ->select('users.*, posts.title')
+    ->select(['users.*', 'posts.title'])
     ->leftJoin('posts', 'users.id', '=', 'posts.user_id')
-    ->fetchAll();
+    ->get();
 ```
 
 ### 更多查询方法
@@ -345,7 +350,7 @@ $user = User::findOrFail(1);  // 如果 ID=1 不存在，抛出异常
 // first - 获取第一条匹配记录（返回模型实例）
 $user = User::where('email', '=', 'test@example.com')->first();
 
-// firstOrFail - 获取第一条匹配记录，不存在则抛出异常
+// firstOrFail - 获取第一条匹配记录，不存在则抛出异常（保留链式条件）
 $user = User::where('email', '=', 'test@example.com')->firstOrFail();
 
 // firstOrCreate - 查找或创建：存在则返回，不存在则创建并返回
@@ -555,6 +560,10 @@ User::create($data);
 | `digits` | `digits:值` | 必须是恰好指定位数的数字 | `'zipcode' => 'digits:6'` |
 | `digitsBetween` | `digitsBetween:最小,最大` | 必须是位数在指定范围内的数字 | `'phone' => 'digitsBetween:10,15'` |
 
+> ⚠️ **没有 `unique` / `exists` 规则**：这两个规则需要查库，框架不内置（v2.15.x 已移除桩方法）。
+> 之前写法会在运行时触发 `E_USER_WARNING: Unknown validation rule` 并判定校验失败。
+> 需要唯一性校验时，请在控制器里自行查询：`if (User::where('email','=',$email)->exists()) { ... }`。
+
 ### 自定义错误消息
 
 ```php
@@ -614,7 +623,7 @@ $count = $cache->get('page_views', 0);     // 读取计数器的值
 如果你定义了 Cache Facade：
 
 ```php
-use facade\Cache;
+use cache\Cache;
 
 Cache::remember('stats', 3600, fn() => computeStats());
 $count = Cache::increment('download_count');
@@ -687,12 +696,13 @@ $results = $connection->table('users')
     ->fetchAll();
 
 // ===== GROUP BY + HAVING =====
-// 聚合查询需用 Connection::raw()，select() 不支持含空格/括号的表达式
+// 聚合/表达式查询需用原生 SQL：select() 只接受「列名」，不支持含空格/括号/别名的表达式
 $stats = $connection->raw('SELECT user_id, COUNT(*) as total FROM orders GROUP BY user_id HAVING total > ?', [5])->fetchAll();
 
 // ===== DISTINCT 去重 =====
 $emails = $connection->table('users')
     ->distinct()
+    ->select(['email'])
     ->pluck('email');  // 返回去重后的 email 数组
 
 // ===== 原始 orderBy =====
@@ -772,7 +782,7 @@ $events = new \core\EventDispatcher();
 $events->listen('user.created', function($event, array $data) {
     // $event → 事件名，这里是 'user.created'
     // $data  → 触发者传入的上下文数据
-    \log\Logger::info("新用户注册：{$data['name']}");
+    (new \log\Logger())->info("新用户注册：{$data['name']}");
 });
 
 // 3. 触发事件 — 告诉系统："user.created 事件发生了，这是相关数据"
@@ -784,7 +794,8 @@ $results = $events->dispatch('user.created', [
 
 // 4. 通配符监听 — 匹配一类事件
 // 'order.*' 会匹配 order.placed、order.paid、order.shipped 等所有以 order. 开头的事件
-$events->listen('order.*', fn($event, $data) => \log\Logger::info($event));
+$logger = new \log\Logger();
+$events->listen('order.*', fn($event, $data) => $logger->info($event));
 
 // 5. 优先级（数字越大越先执行）
 $events->listen('payment.processed', fn() => null, 100); // 优先级 100 → 先执行
@@ -867,10 +878,10 @@ $c->where('status', 1);              // 保留 status = 1 的子数组
 $c->whereIn('id', [1, 2, 3]);
 
 // pluck — 提取所有元素的指定字段
-$c->pluck('name');                   // ['John', 'Jane', ...]
+$c->pluck('name');                   // Collection(['John', 'Jane', ...])
 
 // pluck 可以用第二个参数指定键名
-$c->pluck('name', 'id');            // [1 => 'John', 2 => 'Jane', ...]
+$c->pluck('name', 'id');            // 以 id 为键的 Collection
 
 // only — 只保留指定键的元素
 $c->only(['a', 'c']);               // 只保留键 a 和 c
@@ -945,10 +956,10 @@ $col = collect(['a' => 1, 'b' => 2, 'c' => 3])->forget('b');  // ['a' => 1, 'c' 
 ### 排序
 
 ```php
-// sortBy — 按指定字段升序排列
+// sortBy — 按指定字段升序排列（参数必须是字段名，不接受闭包）
 $c->sortBy('name');
 
-// sortByDesc — 按指定字段降序排列
+// sortByDesc — 按指定字段降序排列（同样只接受字段名）
 $c->sortByDesc('created_at');
 
 // sort — 自定义排序回调
@@ -1004,7 +1015,7 @@ $c->unique()
 $c->each(function($item, $key) { echo $item; });
 
 // tap — 对集合执行操作但不修改集合（用于调试、日志）
-$c->tap(fn($col) => Logger::info('Processing ' . $col->count() . ' items'));
+$c->tap(fn($col) => (new \log\Logger())->info('Processing ' . $col->count() . ' items'));
 
 // pipe — 将集合传递给回调，返回回调的结果（用于最终转换）
 $c->pipe(fn($col) => $col->toJson());
@@ -1038,7 +1049,8 @@ $db = \core\Application::getInstance()->getContainer()->get(\db\Connection::clas
 
 ```php
 // 从 100 个用户中筛选出活跃用户，按注册时间降序排列，取前 10 个，只保留用户名
-$result = collect(User::all())
+// User::all() 返回 Model[]；Model 实现了 JsonSerializable，可先用 toArray() 转数组集合
+$result = collect(array_map(fn($u) => $u->toArray(), User::all()))
     ->where('status', 1)             // 只取已激活用户
     ->sortByDesc('created_at')       // 按创建时间降序排列
     ->take(10)                        // 只取前 10 个
@@ -1090,7 +1102,8 @@ $compiled = $blade->compileString('Hello {{ $name }}');
 | `@csrf` | CSRF 令牌隐藏字段 | `<input type="hidden" name="_token" value="...">` |
 | `@method('PUT')` | 表单方法伪装 | `<input type="hidden" name="_method" value="PUT">` |
 | `@json($data)` | JSON 编码输出 | — |
-| `@php ... @endphp` | 原生 PHP 代码 | 谨慎使用，破坏模板/逻辑分离 |
+| `@php ... @endphp` | 原生 PHP 代码块 | 谨慎使用，破坏模板/逻辑分离 |
+| `@php($expr)` | 内联 PHP 语句 | 等价于 `@php $expr; @endphp` |
 | `@isset($var) @endisset` | 变量是否已设置 | — |
 | `@empty($var) @endempty` | 变量是否为空 | — |
 | `@switch($x) @case(1) @break @default @endswitch` | Switch 分支 | — |
@@ -1131,7 +1144,7 @@ use db\Blueprint;
 
 // 获取 PDO 连接
 $pdo = new \PDO('mysql:host=127.0.0.1;dbname=mydb;charset=utf8mb4', 'root', '');
-$schema = Schema::setConnection($pdo);
+$schema = Schema::setConnection($pdo);   // 必须先绑定 PDO
 
 // 创建表
 $schema->create('articles', function(Blueprint $t) {
@@ -1147,6 +1160,7 @@ $schema->create('articles', function(Blueprint $t) {
 });
 
 // 修改已有表
+// 注意：`after()` 是 MySQL 专有语法，SQLite 下会自动剥离（列顺序无意义）。
 $schema->table('articles', function(Blueprint $t) {
     // 新增字段（放在 title 之后）
     $t->string('excerpt', 500)->nullable()->after('title');
@@ -1247,7 +1261,7 @@ $schema
 | `unique()` | 添加唯一索引 | `->string('email')->unique()` |
 | `index()` | 添加普通索引 | `->integer('user_id')->index()` |
 | `comment($str)` | 添加列注释 | `->string('name')->comment('用户名')` |
-| `after($col)` | 添加到指定列之后 | `->string('phone')->after('email')` |
+| `after($col)` | 添加到指定列之后（**仅 MySQL**；SQLite 自动忽略） | `->string('phone')->after('email')` |
 | `change()` | 标记为修改已有列 | `->string('name', 100)->change()` |
 
 ---
@@ -1288,7 +1302,8 @@ php bin/console migrate:rollback             # 回滚最近一批迁移
 php bin/console migrate:rollback 3           # 回滚最近 3 批迁移
 
 # ===== 测试 =====
-php bin/console test                         # 运行全部单元测试
+php bin/console test                         # 运行全部单元测试（依赖 passthru()）
+php tests/run_tests.php                      # 直接运行（passthru 被禁用时用这个）
 ```
 
 ### 创建自定义命令

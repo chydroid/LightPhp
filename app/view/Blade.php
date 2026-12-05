@@ -264,8 +264,10 @@ class Blade
     {
         $content = (string) preg_replace('/\{\!!\s*(.+?)\s*!!\}/s', '<?= $1 ?>', $content);
         $content = (string) preg_replace('/\{\{\{\s*(.+?)\s*\}\}\}/s', '<?= htmlspecialchars((string) ($1), ENT_QUOTES, \'UTF-8\') ?>', $content);
-        // 表达式整体加括号：`{{ $a ? 'x' : $b }}` 若不括起，会被解析成
-        // `htmlspecialchars((string) $a ? ...)`，导致三元分支绕过转义（XSS）。
+        // 表达式整体加括号：`{{ $a ? 'x' : $b }}` 若不括起，会被解析成
+
+        // `htmlspecialchars((string) $a ? ...)`，导致三元分支绕过转义（XSS）。
+
         $content = (string) preg_replace('/\{\{(.+?)\}\}/s', '<?= htmlspecialchars((string) ($1), ENT_QUOTES, \'UTF-8\') ?>', $content);
         $content = (string) preg_replace_callback(
             '/@json\(((?:[^()]++|\((?1)\))*+)\)/s',
@@ -302,6 +304,9 @@ class Blade
             ['stack',       '<?= $__blade->yieldPushContent(',          ') ?>'],
             ['env',         '<?php if (env(\'APP_ENV\') === ',          '): ?>'],
             ['method',      '<input type="hidden" name="_method" value="<?= htmlspecialchars(', ', ENT_QUOTES, \'UTF-8\') ?>">'],
+            // @php($x = 1) 内联写法：等价于 `@php $x = 1; @endphp`。
+            // 此前 `@php(...)` 被编译为 `<?php (`，缺少闭合标签，直接 ParseError。
+            ['php',         '<?php ',                                  '; ?>'],
         ];
 
         foreach ($balanced as [$directive, $prefix, $suffix]) {
@@ -440,7 +445,7 @@ class Blade
                 . "\${$cntVar} = is_array(\${$iterVar}) ? count(\${$iterVar}) : null; "
                 . "\${$idxVar} = 0; ?>"
                 . "<?php foreach (\${$iterVar} as {$asClause}): "
-                . "\$loop = new \\view\\Loop(\${$cntVar}, \${$idxVar}, \${$prevVar} === null ? 1 : 2, \${$prevVar}); ?>";
+                . "\$loop = new \\view\\Loop(\${$cntVar}, \${$idxVar}, \${$prevVar} instanceof \\view\\Loop ? \${$prevVar}->depth + 1 : 1, \${$prevVar}); ?>";
             $close = '<?php '
                 . "\${$idxVar}++; "
                 . "endforeach; "
@@ -700,9 +705,10 @@ class Blade
      */
     private function compileEach(string $content): string
     {
+        $counter = 0;
         return (string) preg_replace_callback(
             '/@each\(((?:[^()]++|\((?1)\))*)\)/',
-            function ($match) {
+            function ($match) use (&$counter) {
                 $parts = $this->splitBalancedArgs($match[1]);
                 if (count($parts) < 3) {
                     return $match[0];
@@ -713,13 +719,19 @@ class Blade
                 // 循环变量用完即恢复/清理：此前 foreach 直接写在父作用域，
                 // @each 结束后 $row 泄漏到父模板（实测 isset($row) 为 true），
                 // 覆盖父模板同名变量。与 @include 的作用域隔离语义对齐。
-                return '<?php $__eachPrev = array_key_exists(\'' . addslashes($var) . '\', get_defined_vars()) ? $' . $var . ' : null; '
-                     . '$__eachHad = array_key_exists(\'' . addslashes($var) . '\', get_defined_vars()); '
-                     . 'foreach ((array)(' . $items . ') as $__key => $' . $var . '): ?>'
-                     . '<?php $__inc_each = $__blade->resolveInclude(\'' . addslashes($view) . '\'); if ($__inc_each) { require $__inc_each; } ?>'
+                // 递增后缀避免嵌套 @each 复用同一组临时变量。
+                $n = $counter++;
+                $prevVar = '$__eachPrev' . $n;
+                $hadVar = '$__eachHad' . $n;
+                $incVar = '$__inc_each' . $n;
+                $keyVar = '$__key' . $n;
+                return '<?php ' . $prevVar . ' = array_key_exists(\'' . addslashes($var) . '\', get_defined_vars()) ? $' . $var . ' : null; '
+                     . $hadVar . ' = array_key_exists(\'' . addslashes($var) . '\', get_defined_vars()); '
+                     . 'foreach ((array)(' . $items . ') as ' . $keyVar . ' => $' . $var . '): ?>'
+                     . '<?php ' . $incVar . ' = $__blade->resolveInclude(\'' . addslashes($view) . '\'); if (' . $incVar . ') { require ' . $incVar . '; } ?>'
                      . '<?php endforeach; '
-                     . 'if ($__eachHad) { $' . $var . ' = $__eachPrev; } else { unset($' . $var . '); } '
-                     . 'unset($__eachPrev, $__eachHad, $__inc_each, $__key); ?>';
+                     . 'if (' . $hadVar . ') { $' . $var . ' = ' . $prevVar . '; } else { unset($' . $var . '); } '
+                     . 'unset(' . $prevVar . ', ' . $hadVar . ', ' . $incVar . ', ' . $keyVar . '); ?>';
             },
             $content
         );

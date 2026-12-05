@@ -4,44 +4,45 @@
 
 ## 概述
 
-LightPHP 使用自带的轻量级测试框架，测试文件全部集中在 `tests/` 目录下。当前共 **968 项测试断言**，覆盖了框架所有核心组件：
+LightPHP 使用自带的轻量级测试框架，测试文件全部集中在 `tests/` 目录下。当前共 **590 个测试用例、1363 项断言**（每个用例由一个 `$runner->run()` 注册，断言失败即整例失败），覆盖了框架所有核心组件：
 
-| 测试模块 | 说明 | 测试数量 |
+| 测试模块 | 说明 | 用例数 |
 |---------|------|---------|
-| Router | 路由注册、匹配、参数、中间件、别名、组 | 14 |
-| Container | 依赖注入容器（PSR-11）、has() 契约对齐、null 单例、别名递归 | 19 |
-| Request | HTTP 请求参数与方法、类型过滤、Content-Type 大小写 | 14 |
-| Response | HTTP 响应构建 | 1 |
-| Validate | 验证规则与 passes/fails、date 空格式、digits 空参数、:length 占位符 | 11 |
-| Session | 会话读写、删除、Flash | 5 |
-| Cookie | Cookie 静态方法与安全选项 | 6 |
-| Hash | 密码哈希、AES 加密解密 | 8 |
-| Env | 环境变量加载、读取、批量 | 5 |
-| Model | ORM 方法、访问器、修改器、作用域、关联、事件顺序、create PK、saved 0-row、firstOrCreate | 37 |
-| View | 视图自动转义 | 3 |
-| Middleware | 抽象类、CSRF、CORS、Throttle、通配符嵌套路径、边界秒数 | 10 |
-| FileCache | 文件缓存、标签集成、pull、批量操作、attachTag 日志 | 24 |
-| ApiDoc | API 文档生成、Markdown、JSON | 5 |
-| EventDispatcher | 事件监听、触发、优先级、订阅 | 14 |
-| Collection | 数组集合 map/filter/groupBy 等、collapse 关联数组、take(-N)、last null 键 | 48 |
-| Facade | 门面模式与容器解析 | 3 |
-| ServiceProvider | 服务提供者抽象与注册 | 5 |
-| Contracts | 接口契约定义 | 3 |
-| Blade | 模板编译、指令、echo 转义、栈空守卫、@each、render 重置、@csrf()、三花括号 | 21 |
-| Command/Console | CLI 命令签名、参数、选项、注册 | 9 |
-| Schema/Blueprint | 数据库迁移建表、字段定义 | 20 |
-| Application | 容器配置、事件、Provider 注册、setConfig 同步 | 5 |
-| Exception | 异常层级与处理器 | 9 |
+| Router | 路由注册、匹配、参数（含 `{name?}` 可选参数）、中间件、别名、组、405/OPTIONS | 23 |
+| Container | 依赖注入容器（PSR-11）、has() 契约对齐、null 单例、别名递归 | 18 |
+| Request | HTTP 请求参数与方法、类型过滤、Content-Type 大小写、多文件上传 | 16 |
+| Response | HTTP 响应构建、安全头、重定向白名单 | 11 |
+| Validate | 验证规则与 passes/fails、date 空格式、digits 空参数、:length 占位符 | 31 |
+| Session | 会话读写、删除、Flash、token | 10 |
+| Cookie | Cookie 静态方法与安全选项 | 3 |
+| Hash | 密码哈希、AES-256-GCM 加解密 | 7 |
+| Env | 环境变量加载、读取、批量、类型化值 | 5 |
+| Model | ORM 方法、访问器、修改器、作用域（含多段链式）、关联、事件顺序、create PK、firstOrCreate | 24 |
+| View | 视图自动转义、include 作用域隔离 | 4 |
+| Blade | 模板编译、指令、echo 转义、`@php(...)`、栈空守卫、@each、render 重置、@csrf()、三花括号 | 26 |
+| Middleware | 抽象类、`except` 通配、嵌套路径 | 2 |
+| FileCache | 文件缓存、标签集成、pull、批量操作、attachTag 日志 | 15 |
+| ApiDoc | API 文档生成、Markdown、JSON | 4 |
+| EventDispatcher | 事件监听、触发、优先级、订阅、通配符、until | 15 |
+| Collection | map/filter/groupBy、collapse、take(-N)、last null 键、flatten 嵌套集合 | 49 |
+| Facade | 门面模式与容器解析 | 2 |
+| ServiceProvider | 服务提供者抽象与注册 | 2 |
+| Contracts | 接口契约定义 | 1 |
+| Command/Console | CLI 命令签名、参数、选项、注册、未知命令 | 7 |
+| Schema/Blueprint | 建表、字段定义、ALTER 子句、SQLite AFTER 剥离 | 11 |
+| Application | 容器配置、事件、Provider 注册、setConfig 同步、.env | 10 |
+| Exception | 异常层级与处理器、HTTP 状态映射 | 4 |
 | Pipeline | 管道洋葱模型、via、thenReturn | 5 |
-| Macroable | 宏注册、调用、mixin、flush | 14 |
-| SoftDelete | 软删除 trait、trashed、force 切换 | 6 |
+| Macroable | 宏注册、调用、mixin、flush | 8 |
+| SoftDelete | 软删除 trait、trashed、force 切换、restore | 5 |
 | HasModelEvents | 模型事件、观察者、返回 false 取消 | 4 |
-| Seeder | 数据填充抽象类 | 6 |
-| RedisCache | 类结构、接口契约、完整功能、attachTag TTL | 24 |
-| MemcachedCache | 类结构、接口契约、完整功能、unserialize 语义、TTL > 30 天 | 26 |
-| TaggedCache | 标签化缓存、flush、批量 | 23 |
-| QueryBuilder | SQL 构建器、having LIKE、聚合方法锁重置 | 2 |
-| **合计** | | **608** |
+| Seeder | 数据填充抽象类 | 1 |
+| RedisCache | 类结构、接口契约、完整功能、attachTag TTL | 9 |
+| MemcachedCache | 类结构、接口契约、完整功能、unserialize 语义、TTL > 30 天 | 8 |
+| TaggedCache | 标签化缓存、flush、批量 | 12 |
+| QueryBuilder | SQL 构建器、get/exists、raw 片段、having LIKE、聚合方法锁重置 | 13 |
+| Regression | 历轮审计的最小复现回归（含第 13 轮文档-代码一致性修复） | 144 |
+| **合计** | | **590** |
 
 > 💡 **单元测试 vs 集成测试**：单元测试是测试单个函数/方法的正确性（例如"Hash::make 能生成 bcrypt 哈希吗？"）；集成测试是测试多个模块协同工作的正确性（例如"用户注册接口能正确处理 POST 请求吗？"）。当前项目以单元测试为主，覆盖了框架所有独立功能点。
 
@@ -58,10 +59,10 @@ php tests/run_tests.php
 ### 运行结果示例
 
 ```
-LightPHP Unit Tests
-===================
-
-[PASS] Env::load loads .env file
+Running: Router - Basic Route Registration
+  ✓ Passed
+Running: Container - Bind and Resolve
+  ✓ Passed
 [PASS] Env::get returns value
 [PASS] Env::get returns default for missing key
 [PASS] Cookie::set and get
@@ -112,8 +113,9 @@ LightPHP Unit Tests
 [PASS] FileCache::remember caches callback result
 [PASS] FileCache::increment/decrement
 
-Results: 608 passed, 0 failed
-All tests passed!
+==================================================
+Results: 1363/1363 passed
+==================================================
 ```
 
 ---
@@ -140,76 +142,76 @@ $runner->run('Test Name', function($t) {
 
 ## 测试覆盖范围
 
-`tests/run_tests.php` 包含 608 个测试用例，覆盖框架所有核心模块。下表给出每个模块的代表性测试场景与目的：
+`tests/run_tests.php`（及 `require` 进来的 `tests/test_regressions.php`）共注册 **590 个用例 / 1363 项断言**，覆盖框架所有核心模块。下面按模块列出代表性场景：
 
 ### 1. 核心组件测试
 
-- **Router（14）**：基础路由注册、路由分组、参数匹配、middleware 方法、aliasMiddleware、middlewareGroup、setGlobalMiddleware
-- **Container（19）**：bind/singleton/has、自动依赖解析、实例方法（instance）、has() PSR-11 契约对齐（抽象类/接口/具体类/契约一致性）、null 单例缓存、别名递归验证
-- **Request（14）**：method/isPost、string/integer/float/boolean/arrayInput 类型过滤、merge 数据合并、Content-Type 大小写不敏感
-- **Response（1）**：JSON 响应构建
-- **Application（5）**：setConfig（支持点分键）、getEvents、registerProvider、setConfig 容器同步
+- **Router（23）**：基础注册、分组、参数匹配、`{name?}` 可选参数、`{id:\d+}` 正则约束、405 + Allow、OPTIONS 预检、aliasMiddleware、middlewareGroup、setGlobalMiddleware
+- **Container（18）**：bind/singleton/has、自动依赖解析、instance、has() PSR-11 契约对齐、null 单例缓存、别名递归验证
+- **Request（16）**：method/isPost、string/integer/float/boolean/arrayInput 类型过滤、merge、Content-Type 大小写不敏感、多文件上传结构
+- **Response（11）**：JSON 构建、安全响应头、重定向白名单、HEAD 无响应体
+- **Application（10）**：setConfig（点分键）、getEvents、registerProvider、setConfig 容器同步、`.env` 加载、时区应用
 
 ### 2. 数据校验与安全
 
-- **Validate（11）**：required/email、min/max、passes/fails、unique 规则（抛异常）、date 空格式默认、digits 空参数跳过、:length 占位符映射
+- **Validate（31）**：required/email、min/max、passes/fails、**未知规则（含 `unique`）触发 E_USER_WARNING 并判失败**、date 空格式默认、digits 空参数跳过、:length 占位符映射
 - **Hash（8）**：bcrypt 哈希与 verify、AES 加密解密、错误数据返回 null
 - **Session（5）**：set/get/delete、Flash set/get
 - **Cookie（6）**：静态方法存在性、delete 安全参数
 - **Env（5）**：load/get/默认值、has/all 批量读取
 
-### 3. 缓存体系（97）
+### 3. 缓存体系（44）
 
-- **FileCache（24）**：has、remember、increment/decrement、tags、attachTag/flushByTag、pull、deleteMany、setMany/many、attachTag 失败日志记录
-- **TaggedCache（23）**：set/get/has/delete、remember、many/setMany、flush、tags 追加、默认值
-- **RedisCache（24）**：类结构、扩展未安装抛异常、接口契约、connection、完整功能、attachTag TTL 对齐（设 TTL、保留永久、只延长不缩短）、attachTag 在 sAdd 前读取 TTL
-- **MemcachedCache（26）**：类结构、扩展未安装抛异常、接口契约、connection、完整功能、unserialize 语义（损坏返回 null、保留 false 值）、TTL > 30 天转换为时间戳
+- **FileCache（15）**：has、remember、increment/decrement、tags、attachTag/flushByTag、pull、deleteMany、setMany/many、attachTag 失败日志记录
+- **TaggedCache（12）**：set/get/has/delete、remember、many/setMany、flush、tags 追加、默认值
+- **RedisCache（9）**：类结构、扩展未安装抛异常、接口契约、connection、完整功能、attachTag TTL 对齐（设 TTL、保留永久、只延长不缩短）、attachTag 在 sAdd 前读取 TTL
+- **MemcachedCache（8）**：类结构、扩展未安装抛异常、接口契约、connection、完整功能、unserialize 语义（损坏返回 null、保留 false 值）、TTL > 30 天转换为时间戳
 
-### 4. 数据库与模型（75）
+### 4. 数据库与模型（57）
 
-- **Model（37）**：静态方法、getForeignKey、ORM 方法（hasOne/hasMany/belongsTo/belongsToMany/eagerLoad）、toArray/toJson、with/LoadRelation、访问器（getNameAttribute）、修改器（setEmailAttribute）、查询作用域（scopeActive）、create/update 事件顺序（监听器收到已填充属性、可修改字段、返回 false 中止、save() 回归）、create 前 PK/exists、saved 0 行触发、firstOrCreate 异常
-- **QueryBuilder（2）**：having 接受 LIKE 操作符、聚合方法重置 forUpdate/lock
-- **Schema/Blueprint（20）**：Schema/Blueprint/Migration 类存在、setConnection、hasTable/hasColumn、字段定义、rename、truncate
-- **SoftDelete（6）**：trait 存在、trashed 方法、force() 实例方法（启用强制删除模式，默认即软删除模式，无 softDelete() 方法）
+- **Model（24）**：静态方法、getForeignKey、hasOne/hasMany/belongsTo/belongsToMany/eagerLoad、`withRelation` 批量预加载、`Model::table()`、多段作用域链式调用、toArray/toJson、访问器/修改器、create/update 事件顺序、create 前 PK/exists、saved 0 行触发
+- **QueryBuilder（13）**：having LIKE、`get()/exists()` 别名、`raw()` 片段追加、`limit(0)`、`select()` 多参数、聚合方法重置 forUpdate/lock
+- **Schema/Blueprint（11）**：类存在、setConnection、hasTable/hasColumn、字段定义、rename、truncate、ALTER 子句、SQLite `AFTER` 剥离
+- **SoftDelete（5）**：trait 存在、trashed 方法、force() 实例方法（启用强制删除模式，默认即软删除模式，无 softDelete() 方法）
 - **HasModelEvents（4）**：trait 存在、onEvent、fireEvent 返回 false 取消、observe 观察者
-- **Seeder（6）**：抽象类与 run/register/call/runAll 方法
+- **Seeder（1）：抽象类与 run/register/call/runAll 方法
 
-### 5. 中间件与管道（24）
+### 5. 中间件与管道（26）
 
-- **Middleware（10）**：抽象类与 handle 方法、CsrfMiddleware、CORS、Throttle、通配符匹配嵌套路径、Throttle 边界秒数
+- **Middleware（2）：抽象类与 handle 方法、CsrfMiddleware、CORS、Throttle、通配符匹配嵌套路径、Throttle 边界秒数
 - **Pipeline（5）**：基本洋葱模型、thenReturn 直接返回、空管道、via 自定义方法名、中间件可修改请求/响应
 - **ExceptionHandler（3）**：类存在、shouldReport 过滤、dontReport 忽略列表
 - **Exception（6）**：FrameworkException 异常层级结构
 
-### 6. 事件、容器与契约（25）
+### 6. 事件、容器与契约（31）
 
-- **EventDispatcher（14）**：listen/dispatch、wildcard、hasListeners、stop propagation、until、priority、forget、flush、subscribe
-- **Facade（3）**：类存在、容器未设置时抛 RuntimeException
-- **ServiceProvider（5）**：抽象类与 register/boot、子类持有容器
-- **Contracts（3）**：CacheInterface/LoggerInterface/ConnectionInterface 存在
+- **EventDispatcher（15）**：listen/dispatch、wildcard、hasListeners、stop propagation、until、priority、forget、flush、subscribe
+- **Facade（2）**：类存在、容器未设置时抛 RuntimeException
+- **ServiceProvider（2）**：抽象类与 register/boot、子类持有容器
+- **Contracts（1）**：CacheInterface/LoggerInterface/ConnectionInterface 存在
 
-### 7. 集合与函数式（48）
+### 7. 集合与函数式（49）
 
 **Collection**：basic、map、filter、filter 无回调、where、whereIn、pluck、pluck with key、only、except、sum、avg、min/max、sortBy、take、skip、first/last、first with callback、groupBy、keyBy、contains、isEmpty/isNotEmpty、unique、reduce、each、tap、pipe、json serialize、array access、countable
 
-### 8. 视图与模板（24）
+### 8. 视图与模板（30）
 
 - **View（3）**：自动转义 HTML、withoutAutoEscape 关闭转义
-- **Blade（21）**：类与 render/compileString 存在、echo 转义编译、原始 echo、if/foreach 指令编译、自定义 directive、endSection/endPush/endPrepend 栈空守卫（孤儿结束指令、正常流程回归）、@each 渲染内容、render 重置 pushStack、@csrf() 无残留、三花括号转义
+- **Blade（26）**：`@php(...)` 内联编译、类与 render/compileString 存在、echo 转义编译、原始 echo、if/foreach 指令编译、自定义 directive、endSection/endPush/endPrepend 栈空守卫（孤儿结束指令、正常流程回归）、@each 渲染内容、render 重置 pushStack、@csrf() 无残留、三花括号转义
 
-### 9. CLI 控制台（9）
+### 9. CLI 控制台（7）
 
 **Command/Console**：signature 解析、argument 解析、option 解析、默认参数、register/list、unknown command 返回 1、signature with defaults
 
-### 10. 扩展机制（14）
+### 10. 扩展机制（8）
 
 **Macroable**：注册并调用、hasMacro、flushMacros、闭包绑定 $this、mixin 批量注册、mixin 不覆盖模式、调用不存在宏抛异常、Response 宏扩展（csv）
 
-### 11. API 文档（5）
+### 11. API 文档（4）
 
 **ApiDoc**：generate 返回数组、toMarkdown 包含标题、toJson 是合法 JSON
 
-> 💡 **覆盖率说明**：以上覆盖范围从 `tests/run_tests.php` 中的 `$runner->run(...)` 用例直接整理得出，与代码实现完全一致。如果新增功能，请同步添加对应测试用例。
+> 💡 **覆盖率说明**：以上分组依据 `$runner->run(...)` 用例名归类统计（`tests/run_tests.php` + `tests/test_regressions.php`），若新增功能请同步添加用例并更新本表。当前基线为 **1363/1363 断言通过**。
 
 ---
 

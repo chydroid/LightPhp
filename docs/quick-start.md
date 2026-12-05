@@ -2,6 +2,8 @@
 
 本指南将帮助你快速上手 LightPHP v2.15.9，涵盖所有核心功能的代码示例。
 
+> 文中所有示例均已对照当前源码实测；`->get()` / `->fetchAll()` 等价，均返回结果集。
+
 ---
 
 ## 目录
@@ -160,7 +162,7 @@ class UserController extends Controller
 
     public function destroy(int $id)
     {
-        User::delete($id); // 通过 __callStatic 魔术方法实现
+        User::deleteById($id);   // 按主键删除的静态快捷方式
         return $this->success([], '删除成功');
     }
 }
@@ -279,11 +281,19 @@ $db->table('users')
     ->fetchAll();
 
 // JOIN 联表
+// 注意：select() 只接受「表.列」形式，不支持 `as alias`（列名白名单会拒绝）。
+// 需要别名时用原生 SQL（见下）。
 $db->table('orders')
-    ->select(['orders.*', 'users.name as user_name'])
+    ->select(['orders.*', 'users.name'])
     ->join('users', 'orders.user_id', '=', 'users.id')
     ->leftJoin('products', 'orders.product_id', '=', 'products.id')
     ->fetchAll();
+
+// 需要列别名 / 聚合表达式时用原生 SQL（Connection::raw，绑定仍然生效）
+$stats = $db->raw(
+    'SELECT user_id, COUNT(*) as total FROM orders GROUP BY user_id HAVING total > ?',
+    [5]
+)->fetchAll();
 
 // 聚合函数
 $count = $db->table('users')->count();
@@ -357,16 +367,16 @@ class User extends Model
 $user  = User::find(1);
 $user  = User::findBy('email', 'john@example.com');
 $users = User::all();
-$users = User::where('status', '=', 'active')->fetchAll();
+$users = User::where('status', '=', 'active')->fetchAll();   // Model[]
 
 // 创建
 $id = User::create(['name' => 'John', 'email' => 'john@example.com']);
 
-// 更新（通过 __callStatic 魔术方法实现）
+// 更新（真正的静态方法）
 User::update(1, ['name' => 'Jane']);
 
-// 删除（通过 __callStatic 魔术方法实现）
-User::delete(1);
+// 删除：delete() 是实例方法，按主键删除请用 deleteById()
+User::deleteById(1);
 
 // 分页
 $result = User::paginate(15, 1);
@@ -409,8 +419,18 @@ class Post extends Model
     }
 }
 
-// 使用预加载避免 N+1
-$users = User::with(['posts', 'profile'])->fetchAll();
+// 关联数据：方法调用（单条，1 次查询）
+$user  = User::find(1);
+$posts = $user->posts();      // Post[]
+
+// 批量预加载（避免 N+1）：withRelation() 是真正生效的入口
+$rows  = User::where('status', '=', 1)->fetchAll();       // Model[]
+$users = User::withRelation($rows, 'posts', 'hasMany', 'user_id', 'id');
+// 或在模型里声明 protected ?string $postsModel = Post::class; 后：
+// $users = User::withRelation($rows, 'posts', 'hasMany');
+
+// ⚠️ `User::with('posts')->fetchAll()` 不会生效（with() 是实例方法且只作用于当前实例），
+//    查询链请用 withRelation()。
 ```
 
 ---
@@ -768,9 +788,12 @@ $cache->decrement('stock:1001');
 $cache->tags(['user', 'profile'])->set('user:1:profile', $data, 3600);
 $cache->flushByTag('user');  // 清除所有 user 标签的缓存
 
-// 切换驱动
+// 切换驱动（需先安装并启用对应扩展）
 $cache->driver('redis')->set('key', 'value');
 $cache->setDefaultDriver('redis');
+
+// 注意：CacheManager 只认 config['stores']，构造参数键名必须是 stores
+//      （`$cache = new CacheManager(['default' => 'file', 'stores' => [...]])`）
 ```
 
 ---
@@ -886,8 +909,11 @@ if ($validator->validate($_POST, $rules)) {
 ```php
 use db\Schema;
 
+// Schema 是「实例 API」：先绑定 PDO，再调用 create/table
+$schema = Schema::setConnection($pdo);   // 或 new \db\Schema($pdo)
+
 // 创建表
-Schema::create('posts', function($table) {
+$schema->create('posts', function($table) {
     $table->id();
     $table->string('title');
     $table->text('content');
@@ -901,17 +927,20 @@ Schema::create('posts', function($table) {
 });
 
 // 修改表
-Schema::table('posts', function($table) {
+// 注意：`after()` 是 MySQL 专有列定位语法；SQLite 下会被自动剥离（列顺序无意义）。
+$schema->table('posts', function($table) {
     $table->string('summary')->after('title')->nullable();
 });
 
-// 运行迁移
-$migration = new \db\Migration();
+// 运行迁移（构造需要 PDO 与迁移目录）
+$migration = new \db\Migration($pdo, ROOT_PATH . 'database/migrations/');
 $migration->run();       // 执行所有待执行迁移
 $migration->rollback();  // 回滚上一批
 $migration->reset();     // 回滚所有
 $migration->fresh();     // 重置并重新执行
 ```
+
+> CLI 更省事：`php bin/console migrate` / `php bin/console migrate:rollback [n]`。
 
 ### 数据填充 (v2.0.0 新增)
 

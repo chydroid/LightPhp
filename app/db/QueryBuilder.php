@@ -572,13 +572,79 @@ class QueryBuilder
         rename($tmpFile, $cacheFile);
     }
 
+    /**
+     * 原生 SQL 或原生 WHERE 片段
+     *
+     * 两种用法：
+     *  - 无既有条件时：整句原生查询（`$qb->raw('SELECT ...')`）
+     *  - 已有 where 时：把片段作为**附加条件**，与既有条件 AND 组合
+     *    （`User::where('id','>',0)->raw('(status = 1 OR role = :role)', [...])`）
+     *
+     * 后者此前会把整条查询覆盖成裸片段，生成 `(status...) FROM ...`
+     * 之类的非法 SQL（docs/api.md 示例不可运行）。
+     *
+     * @param string $sql SQL 语句或条件片段
+     * @param array $bindings 绑定参数
+     * @return self
+     */
     public function raw(string $sql, array $bindings = []): self
     {
+        if ($this->where !== [] && !$this->isRaw) {
+            // 追加为条件：数字键绑定按出现顺序对应 `?`，字符串键为命名占位符
+            $base = count($this->bindings);
+            $positional = [];
+            $named = [];
+            foreach ($bindings as $key => $value) {
+                if (is_int($key)) {
+                    $positional[] = $value;
+                } else {
+                    $named[$key[0] === ':' ? $key : ':' . $key] = $value;
+                }
+            }
+
+            $this->where[] = '(' . $this->replaceRawPlaceholders($sql, $base, $positional) . ')';
+            foreach ($named as $k => $v) {
+                $this->bindings[$k] = $v;
+            }
+            return $this;
+        }
+
         $this->isRaw = true;
         $this->where = [$sql];
         $this->bindings = $bindings;
         return $this;
     }
+
+    /**
+     * 把 raw 片段中的 `?` 依次替换为命名占位符，并写入绑定
+     *
+     * @param string $sql 片段
+     * @param int $base 现有绑定数量（占位符编号起点）
+     * @param array $values 位置参数值
+     * @return string 归一化后的片段
+     */
+    private function replaceRawPlaceholders(string $sql, int $base, array $values): string
+    {
+        if ($values === []) {
+            return $sql;
+        }
+        $out = '';
+        $offset = 0;
+        $index = 0;
+        foreach ($values as $value) {
+            $pos = strpos($sql, '?', $offset);
+            if ($pos === false) {
+                break;
+            }
+            $placeholder = ':raw_' . $base . '_' . $index;
+            $out .= substr($sql, $offset, $pos - $offset) . $placeholder;
+            $this->bindings[$placeholder] = $value;
+            $offset = $pos + 1;
+            $index++;
+        }
+        return $out . substr($sql, $offset);
+    }
+
 
     private function buildSelect(): string
     {
@@ -743,6 +809,28 @@ class QueryBuilder
     public function first(): ?array
     {
         return $this->fetch();
+    }
+
+    /**
+     * 执行查询并返回全部行（`fetchAll()` 的别名）
+     *
+     * docs/orm-guide.md、docs/security.md 使用 Laravel 风格的 `->get()`。
+     *
+     * @return array<int, array<string, mixed>> 结果行数组
+     */
+    public function get(): array
+    {
+        return $this->fetchAll();
+    }
+
+    /**
+     * 是否存在匹配行
+     *
+     * @return bool 存在返回 true
+     */
+    public function exists(): bool
+    {
+        return $this->count() > 0;
     }
 
     public function value(string $column): mixed

@@ -21,7 +21,8 @@
 ## 1. 环境要求
 
 - PHP 8.0+
-- 必要扩展：PDO（MySQL 或 SQLite）、openssl、mbstring
+- 必要扩展：PDO（MySQL 或 SQLite）、openssl（`Hash` 加解密）、json
+- 说明：框架核心不依赖 mbstring；`gd` 仅验证码需要
 - 可选扩展：redis、memcached、gd（验证码）、json
 - Web 服务器：Nginx + PHP-FPM（推荐）或 Apache
 
@@ -71,6 +72,9 @@ DB_PASSWORD=your_password
 ```
 
 也可直接编辑 `app/config/` 下的配置文件，无需 `.env`。
+
+> `.env` 由 `Application` 构造时自动加载（`core\Env::load()`）；同名系统环境变量优先级更高。
+> 记得执行 `php bin/console config:clear`——`config:cache` 之后修改 `.env` 不会生效。
 
 ### 3.3 数据库配置
 
@@ -177,7 +181,7 @@ post_max_size = 12M
 ; 会话
 session.cookie_httponly = 1
 session.cookie_secure = 1    ; HTTPS 环境下开启
-session.cookie_samesite = Strict
+session.cookie_samesite = Lax   ; 与 Session::start() 默认值保持一致（Lax）
 ```
 
 ---
@@ -234,5 +238,6 @@ server {
 运行测试确认框架正常：
 
 ```bash
-php bin/console test
+php tests/run_tests.php     # 推荐：不依赖 passthru()
+php bin/console test        # 依赖 passthru()，部分主机已禁用
 ```

@@ -27,7 +27,7 @@ LightPHP 全线使用 PDO 参数化查询，杜绝 SQL 注入：
 // QueryBuilder 自动参数化
 $users = $db->table('users')
     ->where('email', '=', $userInput)  // 自动绑定参数
-    ->get();
+    ->get();                           // 或 fetchAll()
 
 // 原生 SQL 也使用参数绑定
 $results = $db->query('SELECT * FROM users WHERE id = ?', [$id]);
@@ -81,7 +81,9 @@ $router->group(['middleware' => ['csrf']], function($router) {
 表单中生成令牌：
 
 ```html
-<input type="hidden" name="_token" value="<?= csrf_token() ?>">
+<input type="hidden" name="_token" value="<?= htmlspecialchars(\core\Session::token(), ENT_QUOTES, 'UTF-8') ?>">
+
+<!-- Blade 模板里更简单：@csrf -->
 ```
 
 API 场景可通过 Header 传递令牌：
@@ -109,6 +111,11 @@ if ($upload) {
         echo $upload->getError();
     }
 }
+```
+
+```php
+// 落盘根目录必须显式指定：$upload->root(PUBLIC_PATH) 或 ->disk('uploads')
+// （两者配置在 app/config/storage.php），否则 save() 会回退到 PUBLIC_PATH
 ```
 
 **内置防护**：
@@ -159,7 +166,7 @@ if (Hash::verify('password123', $hash)) {
 |------|------|------|
 | `session.use_strict_mode` | 1 | 防止会话固定攻击 |
 | `session.cookie_httponly` | 1 | JS 不可访问 Cookie |
-| `session.cookie_samesite` | Strict | 防 CSRF |
+| `session.cookie_samesite` | Lax | 顶层导航可用，跨站 POST 不带 Cookie（防 CSRF） |
 
 **生产环境额外配置**：
 ```ini
@@ -196,8 +203,9 @@ $router->group(['middleware' => ['throttle:60,1']], function($router) {
 });
 
 // 登录接口限流：每分钟 5 次
-$router->post('/login', [AuthController::class, 'login'])
-    ->middleware('throttle:5,1');
+// ⚠️ `->middleware()` 作用于随后注册的路由，不是刚才这条
+$router->middleware('throttle:5,1');
+$router->post('/login', [AuthController::class, 'login']);
 ```
 
 ---
@@ -206,7 +214,7 @@ $router->post('/login', [AuthController::class, 'login'])
 
 框架在多处实施路径遍历防护：
 
-- **Blade 模板**：`realpath()` + 目录前缀校验，防止 `/view-evil` 绕过
+- **Blade 模板**：`realpath()` + 目录前缀校验，防止 `/view-evil` 绕过（`app/view-evil` 不会再被当成 `app/view` 的子目录）
 - **文件上传**：`..` 移除 + `realpath()` 校验，确保路径在 `public/` 内
 - **PSR-4 加载器**：`realpath()` 校验，防止类名注入访问预期目录外文件
 - **Response download()**：白名单拒绝所有带 scheme 的路径（如 `php://filter`）

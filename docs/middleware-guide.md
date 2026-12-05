@@ -89,16 +89,27 @@ $router->setGlobalMiddleware([
 
 ### 单个中间件
 
+> ⚠️ `->middleware()` 作用于**随后注册**的路由，不是刚才那条。
+> `$router->get('/x', $h)->middleware(['auth'])` 实际会把 `auth` 挂到下一条路由上。
+> 按路由绑定中间件，用下面两种写法：
+
 ```php
-$router->get('/profile', [ProfileController::class, 'show'])
-    ->middleware('auth');
+// 写法 A（推荐）：分组
+$router->group(['middleware' => ['auth']], function ($router) {
+    $router->get('/profile', [ProfileController::class, 'show']);
+});
+
+// 写法 B：先设置中间件，再注册路由
+$router->middleware('auth');
+$router->get('/profile', [ProfileController::class, 'show']);
 ```
 
 ### 多个中间件
 
 ```php
-$router->put('/posts/{id}', [PostController::class, 'update'])
-    ->middleware(['auth', 'throttle:60,1']);
+$router->group(['middleware' => ['auth', 'throttle:60,1']], function ($router) {
+    $router->put('/posts/{id}', [PostController::class, 'update']);
+});
 ```
 
 ### 分组中间件
@@ -115,9 +126,11 @@ $router->group(['prefix' => '/admin', 'middleware' => ['auth', 'admin']], functi
 中间件参数通过冒号分隔传递：
 
 ```php
-// throttle:60,1 表示 "每 60 秒最多 1 次"
-$router->post('/login', [AuthController::class, 'login'])
-    ->middleware('throttle:5,1');
+// Throttle(int $maxAttempts, int $decaySeconds)
+// 'throttle:60,1' → 每 1 秒最多 60 次；'throttle:5,60' → 每 60 秒最多 5 次
+$router->group(['middleware' => ['throttle:5,60']], function ($router) {
+    $router->post('/login', [AuthController::class, 'login']);
+});
 ```
 
 在中间件中接收参数（通过构造函数或 handle 方法参数）。

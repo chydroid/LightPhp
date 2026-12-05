@@ -29,6 +29,9 @@ class View
     /** @var bool 是否自动转义 HTML */
     private bool $autoEscape = true;
 
+    /** @var bool 下次 render() 是否跳过合成器（由 include() 提前执行） */
+    private bool $skipComposerOnce = false;
+
     /** @var array<string, mixed> 当前渲染的视图数据，供 extend() 访问 */
     private array $renderData = [];
     private int $extendDepth = 0;
@@ -93,7 +96,10 @@ class View
             throw new \RuntimeException("View [{$template}] path traversal detected");
         }
 
-        $this->applyComposer($template);
+        if (!$this->skipComposerOnce) {
+            $this->applyComposer($template);
+        }
+        $this->skipComposerOnce = false;
 
         $data = array_merge($this->sharedData, $data);
 
@@ -254,9 +260,8 @@ class View
     /**
      * 包含子视图
      *
-     * 传入的数据必须视为「原始数据」交给 render() 处理：
-     * 此处直接调用 escapeArray() 会与 render() 内部的转义叠加，
-     * 导致 <b>x</b> 变成 &amp;lt;b&amp;gt;（双重编码）。
+     * 父视图数据已由外层 render() 转义，子视图渲染时关闭自动转义以避免二次编码；
+     * 但子视图合成器写入的共享数据仍是原始值，需在此处单独转义。
      *
      * @param string $view 子视图路径
      * @param array $data 视图数据
@@ -270,8 +275,15 @@ class View
         $prevExtendDepth = $this->extendDepth;
         $prevAutoEscape = $this->autoEscape;
         try {
-            // 关键：临时关闭自动转义，让 render() 统一转义一次，
-            // 避免父视图已转义的数据被子视图二次转义
+            // 合成器可能在子视图渲染时写入新的共享数据，先转义这些原始值。
+            $this->applyComposer($view);
+            foreach ($this->sharedData as $key => $value) {
+                if (!array_key_exists($key, $prevSharedData) || $prevSharedData[$key] !== $value) {
+                    $this->sharedData[$key] = $this->escapeArray([$key => $value])[$key];
+                }
+            }
+            // 父视图数据已转义，关闭自动转义避免子视图二次编码。
+            $this->skipComposerOnce = true;
             $this->autoEscape = false;
             echo $this->render($view, $data);
         } finally {
@@ -281,6 +293,7 @@ class View
             $this->renderData = $prevRenderData;
             $this->extendDepth = $prevExtendDepth;
             $this->autoEscape = $prevAutoEscape;
+            $this->skipComposerOnce = false;
         }
     }
 

@@ -83,7 +83,7 @@ $users = $db->table('users')
     ->where('age', '>', 18)
     ->orderBy('created_at', 'DESC')
     ->limit(10)
-    ->get();
+    ->get();          // 或 fetchAll()，两者等价
 
 // 单行查询
 $user = $db->table('users')->where('id', '=', 1)->first();
@@ -107,19 +107,19 @@ $affected = $db->table('users')
 // 删除
 $affected = $db->table('users')->where('id', '=', 1)->delete();
 
-// JOIN
+// JOIN（select 只接受「表.列」，不支持 as 别名）
 $results = $db->table('orders')
-    ->select('orders.*', 'users.name')
+    ->select(['orders.*', 'users.name'])
     ->join('users', 'users.id', '=', 'orders.user_id')
     ->where('orders.status', '=', 'paid')
     ->get();
 
-// 分组与聚合
-$results = $db->table('orders')
-    ->select('user_id', 'COUNT(*) as order_count', 'SUM(total) as total_spent')
-    ->groupBy('user_id')
-    ->having('order_count', '>', 5)
-    ->get();
+// 分组与聚合：select() 不支持聚合表达式，须用原生 SQL
+$stats = $db->raw(
+    'SELECT user_id, COUNT(*) as order_count, SUM(total) as total_spent
+       FROM orders GROUP BY user_id HAVING order_count > ?',
+    [5]
+)->get();
 
 // 分页
 $result = $db->table('users')->paginate(15, 1);
@@ -162,7 +162,7 @@ $users = (new User())->all();
 // 按主键查询
 $user = (new User())->find(1);
 
-// 按条件查询
+// 按条件查询（返回 Model[]）
 $activeUsers = (new User())->where('is_active', '=', true)->get();
 
 // 创建
@@ -180,6 +180,7 @@ $affected = (new User())->delete(1);
 
 // 查找或失败
 $user = (new User())->findOrFail(1);  // 不存在时抛异常
+$user = (new User())->where('email', '=', $email)->firstOrFail();  // 保留条件
 ```
 
 ---
@@ -241,8 +242,9 @@ $posts = (new Post())->withTrashed()->get();
 // 仅查询已软删除的记录
 $posts = (new Post())->onlyTrashed()->get();
 
-// 恢复软删除
-$post->restore($id);
+// 恢复软删除（实例方法，restore() 不接受主键参数）
+$post = Post::withTrashed()->find($id);
+$post?->restore();
 ```
 
 ---

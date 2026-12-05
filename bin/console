@@ -19,6 +19,49 @@ require APP_PATH . 'core/Loader.php';
 require APP_PATH . 'core/helpers.php';
 \core\Loader::register();
 
+/**
+ * 运行子进程并转发输出，返回子进程退出码。
+ * passthru() 可能被 disable_functions 禁用，此时回退到 proc_open()。
+ */
+function runConsoleProcess(string $command): int
+{
+    if (function_exists('passthru')) {
+        $exitCode = 0;
+        passthru($command, $exitCode);
+        return $exitCode;
+    }
+
+    if (!function_exists('proc_open')) {
+        fwrite(STDERR, "Cannot run subprocess: passthru() and proc_open() are unavailable.\n");
+        return 1;
+    }
+
+    $process = proc_open($command, [0 => STDIN, 1 => STDOUT, 2 => STDERR], $pipes);
+    if (!is_resource($process)) {
+        fwrite(STDERR, "Cannot start subprocess: {$command}\n");
+        return 1;
+    }
+
+    return proc_close($process);
+}
+
+/**
+ * 递归遮蔽配置值中的敏感字段（键名包含 password）。
+ */
+function redactConfigValue(mixed $value): mixed
+{
+    if (is_array($value)) {
+        $result = [];
+        foreach ($value as $key => $item) {
+            $result[$key] = is_string($key) && str_contains(strtolower($key), 'password')
+                ? '******'
+                : redactConfigValue($item);
+        }
+        return $result;
+    }
+    return $value;
+}
+
 // 初始化应用
 $app = new \core\Application();
 define('APP_DEBUG', $app->getConfig('app.debug', false));
@@ -52,7 +95,7 @@ $console->register(new class extends \core\console\Command {
 
         $publicPath = escapeshellarg(PUBLIC_PATH);
         $cmd = sprintf('php -S %s:%d -t %s', escapeshellarg($host), $port, $publicPath);
-        passthru($cmd);
+        runConsoleProcess($cmd);
         return 0;
     }
 });
@@ -84,7 +127,7 @@ $console->register(new class extends \core\console\Command {
     public function handle(): int
     {
         $section = $this->argument('section');
-        $values = \config\Config::get($section);
+        $values = redactConfigValue(\config\Config::get($section));
 
         if ($values === null) {
             $this->error("Configuration section '{$section}' not found.");
@@ -98,9 +141,6 @@ $console->register(new class extends \core\console\Command {
                     $this->line("  {$key}: " . json_encode($value, JSON_UNESCAPED_UNICODE));
                 } else {
                     $displayValue = is_bool($value) ? ($value ? 'true' : 'false') : (string) $value;
-                    if ($section === 'database' && str_contains(strtolower($key), 'password')) {
-                        $displayValue = '******';
-                    }
                     $this->line("  {$key}: {$displayValue}");
                 }
             }
@@ -415,8 +455,7 @@ $console->register(new class extends \core\console\Command {
         $testFile = ROOT_PATH . 'tests/run_tests.php';
         if (file_exists($testFile)) {
             $phpBinary = defined('PHP_BINARY') ? PHP_BINARY : 'php';
-            passthru(escapeshellarg($phpBinary) . ' ' . escapeshellarg($testFile), $exitCode);
-            return $exitCode;
+            return runConsoleProcess(escapeshellarg($phpBinary) . ' ' . escapeshellarg($testFile));
         }
         $this->error("Test file not found.");
         return 1;

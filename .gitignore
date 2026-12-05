@@ -29,3 +29,6 @@ desktop.ini
 # Agent scratch dirs
 .box-agent/
 .box-agent-scratch/
+
+# Local-only audit report (kept on disk, not published)
+docs/AUDIT_REPORT.md

@@ -10,6 +10,15 @@ class CsrfMiddleware extends Middleware
 {
     protected array $except = [];
 
+    /**
+     * 设置跳过 CSRF 校验的路径（支持通配符）。
+     */
+    public function except(array $paths): static
+    {
+        $this->except = $paths;
+        return $this;
+    }
+
     public function handle(\core\Request $request, callable $next): mixed
     {
         if ($this->shouldSkip()) {

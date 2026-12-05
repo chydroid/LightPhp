@@ -108,6 +108,8 @@ class Schema
                 if ($change === '') {
                     continue;
                 }
+                // SQLite 不支持 MySQL 的 `... AFTER col` 列定位语法，安全剥离该修饰。
+                $change = preg_replace('/\s+AFTER\s+`[^`]+`/', '', $change) ?? $change;
                 $clause = $this->isFullAlterClause($change) ? $change : 'ADD COLUMN ' . $change;
                 if (!$this->execute("ALTER TABLE `{$this->table}`\n  {$clause}")) {
                     return false;

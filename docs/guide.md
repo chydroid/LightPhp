@@ -344,6 +344,7 @@ $router->get('/post/{year}/{month}', function($year, $month) {
 $router->get('/hello/{name?}', function($name = 'Guest') {
     return "Hello, $name!";
 });
+// 可选段可以出现在中间：/a/{x}/b/{y?}；也可与正则共存：/{id:\d+}/{page?}
 ```
 
 #### 正则约束参数
@@ -783,7 +784,7 @@ $posts = Post::published()->recent()->fetchAll();
 $articles = Post::ofType('article')->fetchAll();
 ```
 
-> 💡 **原理**：模型的 `__call()` 和 `__callStatic()` 魔术方法在找不到对应方法时，会自动查找 `scopeXxx()` 方法，并将 QueryBuilder 实例作为第一个参数注入。
+> 💡 **原理**：模型的 `__call()` 和 `__callStatic()` 在找不到方法时，会自动查找 `scopeXxx()` 并把 QueryBuilder 注入。作用域可以连续链式调用（`Post::published()->recent(30)`），第二段作用域会继续作用于同一个查询。
 
 ### 6.7 模型事件与观察者（v2.0 新增）
 
@@ -1162,14 +1163,18 @@ $throttle = new Throttle(60, 60);
 ### 8.3 使用中间件
 
 ```php
-// 方式一：单个路由绑定
-$router->get('/profile', [UserController::class, 'profile'])
-    ->middleware([\middleware\Auth::class]);
+// ⚠️ `->middleware()` 作用于「随后注册」的路由，而不是刚注册的那一条：
+//    $router->get('/x', $h)->middleware([...]) 实际会挂到下一条路由上。
+//    按路由绑定中间件请用下面两种写法。
 
-// 方式二：路由分组批量绑定
+// 方式一：先设置中间件，再注册路由
+$router->middleware([\middleware\Auth::class]);
+$router->get('/profile', [UserController::class, 'profile']);
+
+// 方式二（推荐）：路由分组批量绑定
 $router->group([
     'prefix' => '/admin',
-    'middleware' => [\middleware\Auth::class, \middleware\Admin::class]
+    'middleware' => [\middleware\Auth::class, \middleware\AdminAuth::class]
 ], function($router) {
     $router->get('/dashboard', [AdminController::class, 'dashboard']);
 });
@@ -1192,8 +1197,8 @@ $router->aliasMiddleware('admin', \middleware\AdminAuth::class);
 $router->aliasMiddleware('throttle', \middleware\Throttle::class);
 
 // 在路由中使用别名（而非完整类名）
-$router->get('/profile', [UserController::class, 'profile'])
-    ->middleware(['auth']);
+$router->middleware(['auth']);
+$router->get('/profile', [UserController::class, 'profile']);
 
 $router->group(['middleware' => ['auth', 'admin']], function($router) {
     $router->get('/dashboard', [AdminController::class, 'dashboard']);
@@ -1610,9 +1615,10 @@ $exists  = $container->has('service-id');
 
 | 文件 | 说明 |
 |------|------|
-| `app.php` | 应用名称、环境、调试模式、密钥 |
-| `database.php` | 数据库连接（支持多连接配置） |
-| `cache.php` | 缓存驱动配置 |
+| `app.php` | 应用名称、环境、调试模式、密钥、时区、可信 Host |
+| `database.php` | 数据库连接（MySQL / SQLite，支持持久连接与 SSL） |
+| `cache.php` | 缓存驱动配置（file / redis / memcached） |
+| `storage.php` | 存储磁盘配置（本地磁盘的 root 与 url 前缀） |
 
 ### 14.2 获取和设置配置
 
@@ -1631,7 +1637,11 @@ $allDbConfig = \config\Config::get('database');
 
 ### 14.3 关于 `.env` 文件
 
-传统的 `.env` 配置文件在本框架中为**可选**功能。默认情况下，直接在 `app/config/` 下的 PHP 文件中配置即可，这种方式更清晰直观。可以通过 CLI 命令查看当前配置：`php bin/console config` 和 `php bin/console config:show database`。`core\Env` 类提供了对 `.env` 格式的兼容读取（如果项目中有 `.env` 文件且你选择加载的话）。
+`.env` 是**可选**的：`Application` 构造时会自动调用 `core\Env::load()` 读取项目根的 `.env`（同名系统环境变量优先），所以仓库提供的 `.env.example` 可以直接 `cp .env.example .env` 使用。不写 `.env` 时，全部配置回落到 `app/config/*.php` 的默认值，这种方式更清晰直观。
+
+查看当前生效配置：`php bin/console config` / `php bin/console config:show database`。
+
+> ⚠️ 执行过 `config:cache` 后，`.env` 与 `app/config/` 的修改都不生效，必须先 `php bin/console config:clear`。
 
 > 💡 **为什么推荐 PHP 配置文件而不是 .env？**
 > 1. PHP 文件有 IDE 语法高亮和自动补全，不易写错
@@ -1653,7 +1663,8 @@ Cookie::set('theme', 'dark', 86400);  // 名称、值、过期秒数（86400 = 1
 
 // 完整参数设置
 Cookie::set('token', $value, 3600, '/', '', true, 'Strict');
-// 参数依次：名称、值、过期秒、路径、域名、仅 HTTPS、SameSite
+// 参数依次：名称、值、过期秒数、路径、域名、仅 HTTPS、SameSite
+// 注意：secure 的判断在 delete() 中走 Request::isSecureFromServer()（可信代理感知）
 
 // 获取 Cookie
 $theme = Cookie::get('theme', 'light');  // 不存在时返回 'light'
@@ -2020,8 +2031,9 @@ $users = User::select(['id', 'name', 'email'])
 // ✅ 使用分页处理大数据集
 $result = User::paginate(20, $page);
 
-// ✅ 使用预加载解决 N+1 问题
-$users = User::with('posts')->fetchAll();
+// ✅ 使用预加载解决 N+1 问题（withRelation 才是真正生效的批量预加载）
+$rows  = User::where('status', '=', 1)->fetchAll();       // Model[]
+$users = User::withRelation($rows, 'posts', 'hasMany', 'user_id', 'id');
 ```
 
 ---
@@ -2088,16 +2100,19 @@ $tags    = Post::find(1)->tags();    // → Tag 对象数组
 > 📖 **N+1 问题**：假如要列出 100 个用户及其文章。不使用预加载时，循环中每次 `$user->posts()` 都会查一次数据库，总共需要 1（查用户）+ 100（查文章）= 101 次 SQL 查询。使用预加载后，只需 2 次 SQL。
 
 ```php
-// 【方式一】with() 预加载
-$users = User::with('posts')->fetchAll();
+// 【方式一】withRelation() —— 真正生效的批量预加载
+$rows  = User::where('status', '=', 1)->fetchAll();        // Model[]
+$users = User::withRelation($rows, 'posts', 'hasMany', 'user_id', 'id');
 foreach ($users as $user) {
-    $posts = $user->posts;  // ⚡ 从预加载中取，不会重复查询
+    $posts = $user->posts;   // ⚡ 已注入内存，不再查库
 }
 
-// 【方式二】手动批量预加载
-$users = User::where('status', '=', 1)->fetchAll();
-$userModels = array_map(fn($r) => new User($r), $users);
-Model::eagerLoad($userModels, 'posts', Post::class, 'hasMany');
+// 【方式二】eagerLoad() —— 显式指定关联模型类
+$userModels = User::all();
+$userModels = User::eagerLoad($userModels, 'posts', Post::class, 'hasMany', 'user_id', 'id');
+
+// ⚠️ `User::with('posts')->fetchAll()` 不会生效：
+//    with() 是实例方法，且只把关联挂到「当前实例」上；拼进查询链后该实例会被丢弃。
 ```
 
 ---
@@ -2372,9 +2387,10 @@ $schema->create('articles', function(Blueprint $t) {
 });
 
 // 修改表
+// after() 仅 MySQL 生效；SQLite 会自动剥离该修饰（列顺序无意义）。
 $schema->table('articles', function(Blueprint $t) {
     $t->string('excerpt', 500)->nullable()->after('title');  // 在 title 后添加
-    $t->dropColumn('old_column');                             // 删除列
+    $t->dropColumn('old_column');                             // 删除列（列必须存在）
     $t->renameColumn('old_name', 'new_name');                 // 重命名
 });
 
@@ -2448,7 +2464,8 @@ php bin/console make:middleware Auth           # 生成中间件
 php bin/console make:migration create_users users # 生成迁移
 php bin/console migrate                        # 执行数据库迁移
 php bin/console migrate:rollback               # 回滚迁移
-php bin/console test                           # 运行单元测试
+php bin/console test                           # 运行单元测试（依赖 passthru()）
+php tests/run_tests.php                        # 直接运行（passthru 被禁用时）
 ```
 
 ### 27.2 自定义命令

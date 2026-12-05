@@ -75,17 +75,26 @@ class MemcachedCache implements CacheInterface
         return is_string($value) ? $this->unserialize($value) : $value;
     }
 
-    public function set(string $key, mixed $value, ?int $ttl = null): bool
+    /**
+     * 将外部传入的 TTL 归一化为 memcached 接受的值。
+     */
+    private function normalizeTtl(?int $ttl): int
     {
         $ttl = $ttl ?? $this->defaultTtl;
         // 负 TTL 归一化为 0（永久），与 FileCache/RedisCache 行为一致；
-        // 透传负数给 memcached->set() 行为未定义，可能立即过期或报错。
+        // 透传负数给 memcached->setMulti()/set() 行为未定义。
         if ($ttl < 0) {
-            $ttl = 0;
+            return 0;
         }
         if ($ttl > 2592000) {
-            $ttl = time() + $ttl;
+            return time() + $ttl;
         }
+        return $ttl;
+    }
+
+    public function set(string $key, mixed $value, ?int $ttl = null): bool
+    {
+        $ttl = $this->normalizeTtl($ttl);
         $data = $this->serialize($value);
         return $this->memcached->set($this->key($key), $data, $ttl);
     }
@@ -278,7 +287,7 @@ class MemcachedCache implements CacheInterface
      */
     public function setMany(array $values, ?int $ttl = null): bool
     {
-        $ttl = $ttl ?? $this->defaultTtl;
+        $ttl = $this->normalizeTtl($ttl);
         $data = [];
 
         foreach ($values as $key => $value) {

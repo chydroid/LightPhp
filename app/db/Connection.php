@@ -142,6 +142,22 @@ class Connection implements ConnectionInterface
     }
 
     /**
+     * 原生 SQL 查询（返回行数组）
+     *
+     * `$connection->raw('SELECT ... WHERE id = ?', [$id])->fetchAll()`。
+     * docs/api.md 的聚合示例依赖此方法；与 `query()` 的区别是返回
+     * QueryBuilder，可继续链式调用（如再叠加 chunk/paginate）。
+     *
+     * @param string $sql SQL 语句
+     * @param array $bindings 绑定参数
+     * @return \db\QueryBuilder 可继续链式的查询构造器
+     */
+    public function raw(string $sql, array $bindings = []): QueryBuilder
+    {
+        return (new QueryBuilder($this->pdo))->raw($sql, $bindings);
+    }
+
+    /**
      * 执行 SQL 语句（无返回结果）
      * 
      * @param string $sql SQL 语句

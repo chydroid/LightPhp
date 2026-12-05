@@ -4,7 +4,7 @@
 
 ## 概述
 
-LightPHP 使用自带的轻量级测试框架，测试文件全部集中在 `tests/` 目录下。当前共 **590 个测试用例、1363 项断言**（每个用例由一个 `$runner->run()` 注册，断言失败即整例失败），覆盖了框架所有核心组件：
+LightPHP 使用自带的轻量级测试框架，测试文件全部集中在 `tests/` 目录下。当前共 **596 个测试用例、1376 项断言**（每个用例由一个 `$runner->run()` 注册，断言失败即整例失败），覆盖了框架所有核心组件：
 
 | 测试模块 | 说明 | 用例数 |
 |---------|------|---------|
@@ -41,8 +41,8 @@ LightPHP 使用自带的轻量级测试框架，测试文件全部集中在 `tes
 | MemcachedCache | 类结构、接口契约、完整功能、unserialize 语义、TTL > 30 天 | 8 |
 | TaggedCache | 标签化缓存、flush、批量 | 12 |
 | QueryBuilder | SQL 构建器、get/exists、raw 片段、having LIKE、聚合方法锁重置 | 13 |
-| Regression | 历轮审计的最小复现回归（含第 13 轮文档-代码一致性修复） | 144 |
-| **合计** | | **590** |
+| Regression | 历轮审计的最小复现回归（含第 13 轮文档-代码一致性修复与 8 项实证 bug） | 150 |
+| **合计** | | **596** |
 
 > 💡 **单元测试 vs 集成测试**：单元测试是测试单个函数/方法的正确性（例如"Hash::make 能生成 bcrypt 哈希吗？"）；集成测试是测试多个模块协同工作的正确性（例如"用户注册接口能正确处理 POST 请求吗？"）。当前项目以单元测试为主，覆盖了框架所有独立功能点。
 
@@ -114,7 +114,7 @@ Running: Container - Bind and Resolve
 [PASS] FileCache::increment/decrement
 
 ==================================================
-Results: 1363/1363 passed
+Results: 1376/1376 passed
 ==================================================
 ```
 
@@ -142,7 +142,7 @@ $runner->run('Test Name', function($t) {
 
 ## 测试覆盖范围
 
-`tests/run_tests.php`（及 `require` 进来的 `tests/test_regressions.php`）共注册 **590 个用例 / 1363 项断言**，覆盖框架所有核心模块。下面按模块列出代表性场景：
+`tests/run_tests.php`（及 `require` 进来的 `tests/test_regressions.php`）共注册 **596 个用例 / 1376 项断言**，覆盖框架所有核心模块。下面按模块列出代表性场景：
 
 ### 1. 核心组件测试
 
@@ -211,7 +211,7 @@ $runner->run('Test Name', function($t) {
 
 **ApiDoc**：generate 返回数组、toMarkdown 包含标题、toJson 是合法 JSON
 
-> 💡 **覆盖率说明**：以上分组依据 `$runner->run(...)` 用例名归类统计（`tests/run_tests.php` + `tests/test_regressions.php`），若新增功能请同步添加用例并更新本表。当前基线为 **1363/1363 断言通过**。
+> 💡 **覆盖率说明**：以上分组依据 `$runner->run(...)` 用例名归类统计（`tests/run_tests.php` + `tests/test_regressions.php`），若新增功能请同步添加用例并更新本表。当前基线为 **1376/1376 断言通过**。
 
 ---
 

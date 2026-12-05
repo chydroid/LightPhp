@@ -4,7 +4,22 @@ All notable changes to the LightPHP framework will be documented in this file.
 
 ## [Unreleased]
 
-### 第十二轮全面审计修复（12 项已实证 bug）
+### 第十三轮全面审计修复（8 项已实证 bug）
+
+主代理逐文件通读 core / db / model / view / cache / middleware / traits / console 与 CLI，并用最小复现探针实证；仅修复可复现或有明确代码证据的问题。误报/不可复现项与未验证项只记录在 `docs/AUDIT-13-2026-12-05.md`，不改动代码。同轮还完成文档-代码一致性修复：`Connection::raw()`、`ModelQuery::firstOrFail()/get()/exists()` 与多段作用域链式调用、`QueryBuilder::raw()` 附加条件语义及 `get()/exists()` 别名等，使 README/docs 示例可执行。全量测试 1376/1376 通过（相对第十二轮新增 16 条回归测试、36 项断言）。
+
+- **[B13-01] `bin/console` 在 `passthru()` 被禁用时致命报错**：保留快路径并新增 `proc_open()` 回退，统一 stdio 与退出码。
+- **[B13-02] `config:show` 只遮蔽 database 顶层标量密码**：新增递归 `redactConfigValue()`，所有分区嵌套 `password` 键均替换为 `******`。
+- **[B13-03] `Router::route()` 不支持可选参数 `{name?}`**：参数正则支持 `?`，缺失时移除对应路径段并归一化重复/尾部斜杠；必填参数仍抛异常。
+- **[B13-04] `CsrfMiddleware::except()` 缺失**：新增公开 setter 并返回 `static`，支持链式调用，修复 `docs/api.md` 示例。
+- **[B13-05] `View::include()` 中合成器写入的数据未转义**：提前执行子视图 composer，只转义新增/变更的共享数据，`skipComposerOnce` 防止父数据二次编码。
+- **[B13-06] Blade 嵌套 `$loop->depth` 恒为 2**：从父级 `\view\Loop` 的 `depth + 1` 推导任意层级深度。
+- **[B13-07] Blade 嵌套 `@each` 复用固定临时变量**：按递增后缀生成独立临时变量，避免内外层互相覆盖。
+- **[B13-08] `MemcachedCache::setMany()` 未复用 TTL 归一化**：抽取 `normalizeTtl()`，`set()`/`setMany()` 共同调用，负 TTL 归零、超 30 天转绝对时间戳。
+
+> 注：历史逐轮审计报告 `docs/AUDIT_REPORT.md` 仅保留在本地，未随仓库发布；本轮详细记录见 `docs/AUDIT-13-2026-12-05.md`。
+
+### 第十二轮全面审计修复（13 项已实证 bug）
 
 主代理逐文件通读 core / db / model / view / cache / middleware / traits / console 全部类，并用 60+ 组最小复现探针实证。仅修复可复现的 bug；`->middleware()` 一项因与既有分组语义冲突，**回退改动并写入 README 已知限制**。全量测试 1340/1340 通过（新增 12 条回归测试、24 项断言）。
 

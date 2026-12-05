@@ -93,6 +93,7 @@ These files stay on disk but must **never** be committed or pushed to GitHub (or
 
 - `docs/AUDIT_REPORT.md`
 - `docs/AUDIT-*.md` (e.g. `docs/AUDIT-13-2026-12-05.md`)
+- `.comate/` (all audit/spec working documents)
 - Any other audit / test-report documents generated during a review
 
 They are excluded through `.gitignore`. Audit/test-report documents already uploaded have been removed from the remote; do not re-add them. This rule is persisted here because cross-session memory storage is unavailable in this environment.

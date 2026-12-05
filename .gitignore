@@ -34,3 +34,4 @@ desktop.ini
 # Rule: audit/test report docs must stay local; do not upload them to any remote.
 docs/AUDIT_REPORT.md
 docs/AUDIT-*.md
+.comate/

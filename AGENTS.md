@@ -86,3 +86,13 @@ Adding a new top-level namespace requires updating both `Loader.php::$prefixes` 
 - `APP_KEY` required for encryption/hash features
 - `storage/` must be writable by web process
 - Database config: `app/config/database.php` (defaults to MySQL)
+
+## Local-only artifacts (NEVER upload to remote)
+
+These files stay on disk but must **never** be committed or pushed to GitHub (or any remote):
+
+- `docs/AUDIT_REPORT.md`
+- `docs/AUDIT-*.md` (e.g. `docs/AUDIT-13-2026-12-05.md`)
+- Any other audit / test-report documents generated during a review
+
+They are excluded through `.gitignore`. Audit/test-report documents already uploaded have been removed from the remote; do not re-add them. This rule is persisted here because cross-session memory storage is unavailable in this environment.

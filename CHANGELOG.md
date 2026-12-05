@@ -17,7 +17,7 @@ All notable changes to the LightPHP framework will be documented in this file.
 - **[B13-07] Blade 嵌套 `@each` 复用固定临时变量**：按递增后缀生成独立临时变量，避免内外层互相覆盖。
 - **[B13-08] `MemcachedCache::setMany()` 未复用 TTL 归一化**：抽取 `normalizeTtl()`，`set()`/`setMany()` 共同调用，负 TTL 归零、超 30 天转绝对时间戳。
 
-> 注：历史逐轮审计报告 `docs/AUDIT_REPORT.md` 仅保留在本地，未随仓库发布；本轮详细记录见 `docs/AUDIT-13-2026-12-05.md`。
+> 注：历史逐轮审计报告 `docs/AUDIT_REPORT.md` 与本轮详细记录 `docs/AUDIT-13-2026-12-05.md` 均仅保留在本地，未随仓库发布。
 
 ### 第十二轮全面审计修复（13 项已实证 bug）
 

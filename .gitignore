@@ -30,5 +30,7 @@ desktop.ini
 .box-agent/
 .box-agent-scratch/
 
-# Local-only audit report (kept on disk, not published)
+# Local-only audit/test report documents (kept on disk, NEVER committed or pushed)
+# Rule: audit/test report docs must stay local; do not upload them to any remote.
 docs/AUDIT_REPORT.md
+docs/AUDIT-*.md

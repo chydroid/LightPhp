@@ -21,7 +21,7 @@
     </header>
     
     <main class="container">
-        {$_content_}
+        {block name="content"}{$_content_}{/block}
     </main>
     
     <footer>

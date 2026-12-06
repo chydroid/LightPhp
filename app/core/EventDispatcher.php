@@ -124,6 +124,7 @@ class EventDispatcher
                 try {
                     $result = $listener($event, ...$payload);
                 } catch (\Throwable $e) {
+                    error_log("EventDispatcher: listener for [{$event}] threw " . $e->getMessage());
                     continue;
                 }
                 if ($result !== null) {

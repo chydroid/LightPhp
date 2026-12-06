@@ -452,13 +452,28 @@ $console->register(new class extends \core\console\Command {
 
     public function handle(): int
     {
-        $testFile = ROOT_PATH . 'tests/run_tests.php';
-        if (file_exists($testFile)) {
-            $phpBinary = defined('PHP_BINARY') ? PHP_BINARY : 'php';
-            return runConsoleProcess(escapeshellarg($phpBinary) . ' ' . escapeshellarg($testFile));
+        $testFiles = [
+            ROOT_PATH . 'tests/run_tests.php',
+            ROOT_PATH . 'tests/test_query_builder_where_null.php',
+        ];
+        $phpBinary = defined('PHP_BINARY') ? PHP_BINARY : 'php';
+        $exitCode = 0;
+        $found = false;
+        foreach ($testFiles as $testFile) {
+            if (!file_exists($testFile)) {
+                continue;
+            }
+            $found = true;
+            $code = runConsoleProcess(escapeshellarg($phpBinary) . ' ' . escapeshellarg($testFile));
+            if ($code !== 0) {
+                $exitCode = $code;
+            }
         }
-        $this->error("Test file not found.");
-        return 1;
+        if (!$found) {
+            $this->error("Test files not found.");
+            return 1;
+        }
+        return $exitCode;
     }
 });
 

@@ -233,7 +233,7 @@ echo json_encode($posts[0]->toArray());
 | **升级成本** | `app/core/` 需整体替换 | 扩展写在 `app/middleware`、`model\` 或用 `Macroable` |
 | **单进程假设** | 无队列 / worker / 定时任务 | CLI 命令 + 系统 cron 兜底 |
 | **`->middleware()` 作用于后续路由** | 链式写法 `$router->get(...)->middleware([...])` 会把中间件挂到**之后**注册的路由 | 用 `$router->group(['middleware' => [...]], ...)`，或先 `middleware()` 再注册路由。**已在 `使用前必读` 第 5 条说明** |
-| **`bin/console test` 依赖 `passthru()`** | 部分主机 `disable_functions` 禁用 `passthru` 时该命令不可用 | 直接运行 `php tests/run_tests.php` |
+| **`bin/console test` 子进程执行** | 优先 `passthru()`，被禁用时自动回退 `proc_open()`；两者均不可用时报错 | 直接运行 `php tests/run_tests.php` |
 
 > 与 Laravel 相比，LightPHP **明确不试图成为「全家桶」**。它把「框架」压缩到可通读的规模，
 > 代价就是上面这张表——请按项目实际需求判断是否划算。

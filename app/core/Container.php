@@ -281,7 +281,7 @@ class Container implements PsrContainerInterface
             }
         }
 
-        return $reflection->newInstanceArgs($dependencies);
+        return $reflection->newInstanceArgs(array_values($dependencies));
         } finally {
             unset($this->building[$class]);
         }

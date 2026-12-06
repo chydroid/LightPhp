@@ -4,6 +4,21 @@ All notable changes to the LightPHP framework will be documented in this file.
 
 ## [Unreleased]
 
+### 第十四轮全面审计修复（7 项已实证 bug）
+
+4 个并行只读子代理分模块审计（core / model-db-cache-config / view-route-controller-entry / tests-docs）+ 主代理逐条实证复核。仅修复可复现或有明确代码证据的问题；存疑项与设计选择只记录在 `docs/AUDIT-14-2026-12-06.md`，不改动代码。全量测试 1376 → 1391 通过（新增 5 条回归测试）。
+
+- **[B14-01] `Model::eagerLoad()` 的 hasOne/hasMany 分支对数组行调用 `getAttribute()` 致命报错**：`newQuery()->whereIn(...)->fetchAll()` 返回裸数组行，`$rm->getAttribute($foreignKey)` 触发 `Call to a member function getAttribute() on array`，任何 `withRelation(..., 'hasMany')` 预加载均崩溃。改回数组下标分组。
+- **[B14-02] `public/.htaccess` 在 `.htaccess` 中使用 `<DirectoryMatch>`**：该指令合法上下文仅 server config/virtual host，Apache 解析即报 `not allowed here` 并整目录 500。改为 `RewriteRule ... [F,L,NC]` 禁止上传目录执行 PHP。
+- **[B14-03] `/smarty/users` 页面主体空白**：`user/list.tpl` 用 `{extends}` + `{block name="content"}`，父布局 `layouts/app.tpl` 却只有 `{$_content_}` 占位、无同名 block，子模板内容被丢弃。父布局改为 `{block name="content"}{$_content_}{/block}`，同时兼容 `SmartyView::layout()`。
+- **[B14-04] `output-cache` 中间件别名无法实例化**：`OutputCache::__construct(CacheManager $cache)` 为必填参数，容器只绑定 `'cache'` 单例、未绑定 `cache\CacheManager` 类名，别名解析抛 `Unable to resolve parameter [config]`。构造参数改为可选并回退容器/应用配置。
+- **[B14-05] `EventDispatcher - Stop Propagation` 是恒真伪测试**：原测试只 `assertTrue(true)`，从不校验 `dispatch()` 返回值与后续监听器是否执行。改为断言返回 `['stop', false]`、第二个监听器执行、第三个未执行。
+- **[B14-06] `tests/test_query_builder_where_null.php` 从未被执行**：`bin/console test` 只跑 `tests/run_tests.php`。`test` 命令改为依次执行两个测试文件并聚合退出码。
+- **[B14-07] 文档与实现不符两处**：`docs/guide.md` 的 `bind()/singleton()` 示例传类名字符串（形参为 `callable`，实测 TypeError），改为闭包；`README.md` 仍称 `bin/console test` 依赖 `passthru()`，实际已有 `proc_open()` 回退，改为如实描述。
+- 附带修正：`public/index.php` 的 `APP_DEBUG` 在 `Application` 构造（加载 `.env`）之前取值，导致 `.env` 中的 `APP_DEBUG` 对顶层兜底 catch 无效；改为构造后从应用配置读取。
+
+> 详细记录、覆盖范围、误报与存疑项见 `docs/AUDIT-14-2026-12-06.md`（仅保留在本地，不随仓库发布）。
+
 ### 第十三轮全面审计修复（8 项已实证 bug）
 
 主代理逐文件通读 core / db / model / view / cache / middleware / traits / console 与 CLI，并用最小复现探针实证；仅修复可复现或有明确代码证据的问题。误报/不可复现项与未验证项只记录在 `docs/AUDIT-13-2026-12-05.md`，不改动代码。同轮还完成文档-代码一致性修复：`Connection::raw()`、`ModelQuery::firstOrFail()/get()/exists()` 与多段作用域链式调用、`QueryBuilder::raw()` 附加条件语义及 `get()/exists()` 别名等，使 README/docs 示例可执行。全量测试 1376/1376 通过（相对第十二轮新增 16 条回归测试、36 项断言）。

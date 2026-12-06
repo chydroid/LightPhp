@@ -1552,11 +1552,11 @@ use db\Connection;
 $container = new Container();
 
 // 【绑定】— 把接口映射到具体实现类
-$container->bind('cache', FileCache::class);
+$container->bind('cache', fn() => new FileCache());
 // 每次 get('cache') 都会创建一个新实例
 
 // 【单例】— 全局只有一个实例，多次调用返回同一个
-$container->singleton('db', Connection::class);
+$container->singleton('db', fn() => new Connection());
 // 第一次 get('db') 创建实例，之后每次都返回同一个
 
 // 【别名】— 给服务起个别名

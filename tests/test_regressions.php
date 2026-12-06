@@ -3052,3 +3052,68 @@ $runner->run('Regression - MemcachedCache TTL 归一化统一用于 set/setMany'
     $t->assertEquals(60, $method->invoke($cache, 60));
     $t->assertTrue($method->invoke($cache, 2592001) > time());
 });
+
+// 第十四轮全面审计回归测试
+class R14Post extends \model\Model
+{
+    protected string $table = 'r14_posts';
+}
+
+class R14User extends \model\Model
+{
+    protected string $table = 'r14_users';
+    protected ?string $postsModel = R14Post::class;
+}
+
+$runner->run('Regression - withRelation hasMany 分组使用数组行不致命', function ($t) {
+    // 回归点：eagerLoad() 的 hasOne/hasMany 分支拿到的 $relatedModels 是
+    // QueryBuilder::fetchAll() 返回的裸数组行，若按对象调用 getAttribute()
+    // 会直接 Fatal（Call to a member function getAttribute() on array）。
+    if (!in_array('sqlite', \PDO::getAvailableDrivers())) {
+        $t->assertTrue(true, 'SQLite 不可用，跳过');
+        return;
+    }
+
+    $conn = new \db\Connection(['driver' => 'sqlite', 'database' => ':memory:']);
+    $conn->getPdo()->exec('CREATE TABLE r14_users (id INTEGER PRIMARY KEY, name TEXT)');
+    $conn->getPdo()->exec('CREATE TABLE r14_posts (id INTEGER PRIMARY KEY, user_id INT, title TEXT)');
+    $conn->getPdo()->exec("INSERT INTO r14_users VALUES (1,'Tom'),(2,'Ann')");
+    $conn->getPdo()->exec("INSERT INTO r14_posts VALUES (1,1,'a'),(2,1,'b'),(3,2,'c')");
+    \model\Model::setDb($conn);
+
+    $rows = (new R14User())->where('id', '>=', 1)->fetchAll();
+    $t->assertEquals(2, count($rows), '前置条件：应查出 2 个用户');
+
+    $users = R14User::withRelation($rows, 'posts', 'hasMany', 'user_id', 'id');
+    $t->assertEquals(2, count($users), 'withRelation() 不应丢行');
+
+    $first = $users[0]->toArray();
+    $t->assertTrue(isset($first['posts']), '关联数据应被注入 toArray()');
+    $t->assertEquals(2, count($first['posts']), '用户 1 应有 2 篇文章');
+    $t->assertEquals(1, count($users[1]->toArray()['posts']), '用户 2 应有 1 篇文章');
+});
+
+$runner->run('Regression - output-cache 中间件别名可由容器实例化', function ($t) {
+    // 回归点：OutputCache 构造参数为必填 CacheManager，而容器只绑定了
+    // 'cache' 单例、未绑定 cache\CacheManager 类名，导致别名解析直接失败。
+    $container = new \core\Container();
+    $container->instance('cache', new \cache\CacheManager([
+        'default' => 'file',
+        'stores'  => ['file' => ['path' => sys_get_temp_dir()]],
+    ]));
+    $middleware = $container->get(\middleware\OutputCache::class);
+    $t->assertTrue($middleware instanceof \middleware\OutputCache);
+});
+
+$runner->run('Regression - Smarty 布局同时支持 block 继承与 _content_ 占位', function ($t) {
+    $layout = SMARTY_TEMPLATE_PATH . 'layouts/app.tpl';
+    $content = (string) @file_get_contents($layout);
+    $t->assertStringContains('{block name="content"}', $content);
+    $t->assertStringContains('{$_content_}', $content);
+});
+
+$runner->run('Regression - .htaccess 不使用非法的 DirectoryMatch 指令', function ($t) {
+    $content = (string) @file_get_contents(PUBLIC_PATH . '.htaccess');
+    $t->assertFalse(str_contains($content, '<DirectoryMatch'), '.htaccess 中不允许 DirectoryMatch');
+    $t->assertStringContains('RewriteRule', $content);
+});

@@ -5,7 +5,7 @@ if (defined('APP_PATH')) return;
 
 define('ROOT_PATH', dirname(__DIR__) . '/');
 define('APP_PATH', __DIR__ . '/../app/');
-define('PUBLIC_PATH', __DIR__);
+define('PUBLIC_PATH', __DIR__ . '/');
 define('STORAGE_PATH', __DIR__ . '/../storage/');
 define('VIEW_PATH', APP_PATH . 'view/');
 define('SMARTY_TEMPLATE_PATH', APP_PATH . 'view/templates/');
@@ -15,15 +15,10 @@ require APP_PATH . 'core/Loader.php';
 require APP_PATH . 'core/helpers.php';
 \core\Loader::register();
 
-// Load app config for APP_DEBUG before Application construction
-$appConfig = [];
-if (file_exists(APP_PATH . 'config/app.php')) {
-    $appConfig = require APP_PATH . 'config/app.php';
-}
-define('APP_DEBUG', $appConfig['debug'] ?? false);
-
 try {
     $app = new \core\Application();
+    // .env 由 Application 构造时加载，需在其后才能读到 APP_DEBUG
+    define('APP_DEBUG', (bool) $app->getConfig('app.debug', false));
     $app->run();
 } catch (\Throwable $e) {
     if (defined('APP_DEBUG') && APP_DEBUG) {

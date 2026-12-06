@@ -551,11 +551,14 @@ $runner->run('EventDispatcher - Has Listeners', function($t) {
 $runner->run('EventDispatcher - Stop Propagation', function($t) {
     $events = new \core\EventDispatcher();
     $secondCalled = false;
+    $thirdCalled = false;
     $events->listen('test.event', fn() => 'stop');
     $events->listen('test.event', function() use (&$secondCalled) { $secondCalled = true; return false; });
-    $events->listen('test.event', function() use (&$secondCalled) { $secondCalled = true; });
-    $events->dispatch('test.event');
-    $t->assertTrue(true);
+    $events->listen('test.event', function() use (&$thirdCalled) { $thirdCalled = true; });
+    $results = $events->dispatch('test.event');
+    $t->assertEquals(['stop', false], $results);
+    $t->assertTrue($secondCalled);
+    $t->assertFalse($thirdCalled);
 });
 
 $runner->run('EventDispatcher - Until', function($t) {

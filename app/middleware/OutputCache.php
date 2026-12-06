@@ -16,8 +16,17 @@ class OutputCache extends Middleware
 
     private CacheManager $cache;
 
-    public function __construct(CacheManager $cache, int $ttl = 3600)
+    /**
+     * @param CacheManager|null $cache 缓存管理器；为 null 时从容器/应用配置解析
+     */
+    public function __construct(mixed $cache = null, int $ttl = 3600)
     {
+        if (!$cache instanceof CacheManager) {
+            $container = \core\Container::getInstance();
+            $cache = ($container !== null && $container->has('cache'))
+                ? $container->get('cache')
+                : new CacheManager(\core\Application::getInstance()?->getConfig('cache', []) ?? []);
+        }
         $this->cache = $cache;
         $this->ttl = $ttl;
     }

@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/banner.png" alt="LightPHP" width="280">
+<img src="public/assets/banner.png" alt="LightPHP" width="280">
 
 # LightPHP
 

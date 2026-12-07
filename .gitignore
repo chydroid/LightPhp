@@ -17,6 +17,11 @@ storage/views/*
 !storage/views/.gitkeep
 git_bak/
 
+# Runtime database files (data, not code)
+*.sqlite
+*.sqlite3
+*.db
+
 # IDE and system files
 *.swp
 *.swo

@@ -3117,3 +3117,112 @@ $runner->run('Regression - .htaccess 不使用非法的 DirectoryMatch 指令', 
     $t->assertFalse(str_contains($content, '<DirectoryMatch'), '.htaccess 中不允许 DirectoryMatch');
     $t->assertStringContains('RewriteRule', $content);
 });
+
+// ══════════════════════════════════════════════════════════════
+//  2026-12 全面审查：从 gifts 项目回流的 4 项框架 bug 修复
+// ══════════════════════════════════════════════════════════════
+
+$runner->run('Regression - Router 可选参数缺省不覆盖类型化形参默认值', function ($t) {
+    $r = new \core\Router();
+    $r->get('/opt/{id?}', function (int $id = 7) { return "id={$id}"; });
+    $_SERVER['REQUEST_METHOD'] = 'GET';
+
+    // 缺省时旧实现传 null 给 int 形参直接 TypeError；修复后应走默认值
+    $_SERVER['REQUEST_URI'] = '/opt';
+    $t->assertEquals('id=7', $r->dispatch(), '缺省时应走形参默认值而非 null（避免 TypeError）');
+
+    $r->get('/optv/{name?}', fn($name = 'Guest') => "Hello, {$name}!");
+    $_SERVER['REQUEST_URI'] = '/optv';
+    $t->assertEquals('Hello, Guest!', $r->dispatch());
+    $_SERVER['REQUEST_URI'] = '/optv/tom';
+    $t->assertEquals('Hello, tom!', $r->dispatch(), '提供时应使用路径值');
+
+    // 控制器方法路径同样应回落到默认值
+    $ctrl = new class {
+        public function show(string $name = 'anon'): string { return "n={$name}"; }
+    };
+    $r->get('/ctrl/{name?}', [$ctrl, 'show']);
+    $_SERVER['REQUEST_URI'] = '/ctrl';
+    $t->assertEquals('n=anon', $r->dispatch());
+    $_SERVER['REQUEST_URI'] = '/ctrl/bob';
+    $t->assertEquals('n=bob', $r->dispatch());
+});
+
+$runner->run('Regression - raw() 后调用 where() 抛错而非静默丢弃条件', function ($t) {
+    if (!in_array('sqlite', \PDO::getAvailableDrivers(), true)) {
+        $t->assertTrue(true, 'SQLite driver not available, test skipped');
+        return;
+    }
+    $pdo = new \PDO('sqlite::memory:');
+    $pdo->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
+    $qb = (new \db\QueryBuilder($pdo))->raw('SELECT 1');
+    $t->assertThrows(\RuntimeException::class, function () use ($qb) {
+        $qb->where('id', 1);
+    }, 'raw 整句模式下 where 应抛 RuntimeException');
+});
+
+$runner->run('Regression - Schema ALTER 索引子句不加 ADD COLUMN 前缀', function ($t) {
+    $schema = new \db\Schema(new \PDO('sqlite::memory:'));
+    $ref = new \ReflectionObject($schema);
+    foreach (['table' => 't', 'columns' => [], 'commands' => ['KEY `idx_a` (`a`)', '`b` INT'], 'driver' => 'mysql'] as $name => $value) {
+        $prop = $ref->getProperty($name);
+        $prop->setAccessible(true);
+        $prop->setValue($schema, $value);
+    }
+    $method = $ref->getMethod('compileAlter');
+    $method->setAccessible(true);
+    $sql = $method->invoke($schema);
+
+    $t->assertStringContains('KEY `idx_a` (`a`)', $sql);
+    $t->assertFalse(str_contains($sql, 'ADD COLUMN KEY'), '索引子句不应加 ADD COLUMN');
+    $t->assertStringContains('ADD COLUMN `b` INT', $sql, '普通列定义仍需 ADD COLUMN');
+});
+
+$runner->run('Regression - FileCache delete/clear 保留锁文件', function ($t) {
+    $dir = sys_get_temp_dir() . '/lp_fc_' . bin2hex(random_bytes(4)) . '/';
+    $cache = new \cache\FileCache(['path' => $dir]);
+    $lock = $dir . hash('sha256', 'k') . '.cache.lock';
+
+    $cache->set('k', 'v', 60);
+    file_put_contents($lock, '');
+    $cache->delete('k');
+    $t->assertTrue(file_exists($lock), 'delete() 不应删除锁文件（会破坏 flock 互斥）');
+
+    $cache->set('k2', 'v2', 60);
+    file_put_contents($lock, '');
+    $cache->clear();
+    $t->assertTrue(file_exists($lock), 'clear() 不应删除锁文件（会破坏 flock 互斥）');
+
+    @unlink($dir . hash('sha256', 'k') . '.cache');
+    @unlink($dir . hash('sha256', 'k2') . '.cache');
+    @unlink($lock);
+    @rmdir($dir);
+});
+
+$runner->run('Regression - RedisCache 自增/递减使用 Lua 脚本原子化', function ($t) {
+    $ref = new \ReflectionClass(\cache\RedisCache::class);
+
+    $incr = $ref->getReflectionConstant('INCR_SCRIPT');
+    $t->assertTrue($incr !== false, '应存在 INCR_SCRIPT 常量');
+    $t->assertStringContains('INCRBY', (string) $incr->getValue(), '递增应使用 INCRBY 原子指令');
+    $t->assertStringContains('EXPIRE', (string) $incr->getValue(), '新建键应补默认 TTL');
+
+    $decr = $ref->getReflectionConstant('DECR_SCRIPT');
+    $t->assertTrue($decr !== false, '应存在 DECR_SCRIPT 常量');
+    $t->assertStringContains('SETEX', (string) $decr->getValue(), '递减应在保留 TTL 的前提下回写');
+    $t->assertStringContains('if n < 0 then n = 0 end', (string) $decr->getValue(), '递减不应小于 0');
+});
+
+$runner->run('Regression - Connection 脱离事务时记录日志而非静默返回 false', function ($t) {
+    $source = (string) file_get_contents(__DIR__ . '/../app/db/Connection.php');
+    $t->assertStringContains(
+        'Connection::commit() called but PDO is no longer in a transaction',
+        $source,
+        'commit 应记录告警日志'
+    );
+    $t->assertStringContains(
+        'Connection::rollback() called but PDO is no longer in a transaction',
+        $source,
+        'rollback 应记录告警日志'
+    );
+});

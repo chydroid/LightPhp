@@ -205,6 +205,9 @@ class Connection implements ConnectionInterface
         }
         if (!$this->pdo->inTransaction()) {
             $this->transactionLevel = 0;
+            // PDO 已脱离事务（典型场景：MySQL DDL 隐式提交）。commit 无法生效，
+            // 记录日志避免静默吞错，便于定位“事务看似成功、数据却未落库”
+            error_log('[db] Connection::commit() called but PDO is no longer in a transaction; transaction level reset to 0');
             return false;
         }
         $this->transactionLevel--;
@@ -227,6 +230,8 @@ class Connection implements ConnectionInterface
         }
         if (!$this->pdo->inTransaction()) {
             $this->transactionLevel = 0;
+            // 同 commit()：PDO 已脱离事务时 rollback 无从生效，记录日志后返回 false
+            error_log('[db] Connection::rollback() called but PDO is no longer in a transaction; transaction level reset to 0');
             return false;
         }
         $this->transactionLevel--;

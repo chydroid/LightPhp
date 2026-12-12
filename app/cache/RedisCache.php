@@ -228,13 +228,95 @@ class RedisCache implements CacheInterface
     }
 
     /**
+     * 原子递增：INCRBY 自身即为原子操作，且会保留 key 上已有的 TTL；
+     * 仅当键是本次新建时补写默认 TTL（与 set() 新建路径一致）
+     */
+    private const INCR_SCRIPT = <<<'LUA'
+local exists = redis.call('EXISTS', KEYS[1])
+local v = redis.call('INCRBY', KEYS[1], ARGV[1])
+if exists == 0 and tonumber(ARGV[2]) > 0 then
+    redis.call('EXPIRE', KEYS[1], ARGV[2])
+end
+return v
+LUA;
+
+    /**
+     * 原子递减并保证不小于 0：读改写全部在 Redis 内完成，避免并发丢更新
+     */
+    private const DECR_SCRIPT = <<<'LUA'
+local v = redis.call('GET', KEYS[1])
+if not v then
+    if tonumber(ARGV[2]) > 0 then
+        redis.call('SETEX', KEYS[1], ARGV[2], 0)
+    else
+        redis.call('SET', KEYS[1], 0)
+    end
+    return 0
+end
+local n = tonumber(v) - tonumber(ARGV[1])
+if n < 0 then n = 0 end
+local ttl = redis.call('TTL', KEYS[1])
+if ttl > 0 then
+    redis.call('SETEX', KEYS[1], ttl, n)
+else
+    redis.call('SET', KEYS[1], n)
+end
+return n
+LUA;
+
+    /**
      * 递增缓存值
-     * 
+     *
      * @param string $key 缓存键
      * @param int $step 步长
      * @return int 递增后的值
      */
     public function increment(string $key, int $step = 1): int
+    {
+        $fullKey = $this->key($key);
+
+        try {
+            $result = $this->redis->eval(self::INCR_SCRIPT, [$fullKey, $step, $this->defaultTtl], 1);
+            // eval 失败时 phpredis 可能返回 false 而不抛异常，不能当成 0 返回
+            if ($result === false) {
+                throw new \RuntimeException('eval returned false');
+            }
+            return (int) $result;
+        } catch (\Throwable $e) {
+            // 非数值缓存或旧服务端不支持脚本时，退回读改写路径，保持原有行为
+            error_log('[cache] RedisCache::increment script failed, falling back: ' . $e->getMessage());
+            return $this->incrementNonAtomic($key, $step);
+        }
+    }
+
+    /**
+     * 递减缓存值
+     *
+     * @param string $key 缓存键
+     * @param int $step 步长
+     * @return int 递减后的值
+     */
+    public function decrement(string $key, int $step = 1): int
+    {
+        $fullKey = $this->key($key);
+
+        try {
+            $result = $this->redis->eval(self::DECR_SCRIPT, [$fullKey, $step, $this->defaultTtl], 1);
+            // 同 increment()：eval 返回 false 说明脚本未生效，须走兜底而非返回 0
+            if ($result === false) {
+                throw new \RuntimeException('eval returned false');
+            }
+            return (int) $result;
+        } catch (\Throwable $e) {
+            error_log('[cache] RedisCache::decrement script failed, falling back: ' . $e->getMessage());
+            return $this->decrementNonAtomic($key, $step);
+        }
+    }
+
+    /**
+     * 非原子递增（Lua 脚本不可用时的兜底，逻辑与旧实现一致）
+     */
+    private function incrementNonAtomic(string $key, int $step): int
     {
         $fullKey = $this->key($key);
         $exists = (bool) $this->redis->exists($fullKey);
@@ -256,13 +338,9 @@ class RedisCache implements CacheInterface
     }
 
     /**
-     * 递减缓存值
-     *
-     * @param string $key 缓存键
-     * @param int $step 步长
-     * @return int 递减后的值
+     * 非原子递减（Lua 脚本不可用时的兜底，逻辑与旧实现一致）
      */
-    public function decrement(string $key, int $step = 1): int
+    private function decrementNonAtomic(string $key, int $step): int
     {
         $fullKey = $this->key($key);
         $exists = (bool) $this->redis->exists($fullKey);

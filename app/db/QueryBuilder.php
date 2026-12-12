@@ -198,6 +198,10 @@ class QueryBuilder
      */
     public function where(string $column, mixed $operator = null, mixed $value = null): self
     {
+        // raw() 整句模式下 buildSelect 只返回 where[0]，新增条件会被静默丢弃，
+        // 直接抛错避免"条件失效但绑定仍写入"的隐蔽错误
+        $this->assertNotRaw('where');
+
         // 判断是否为三参数形式 where('col', '=', null)
         // 如果 $value 显式传入（即使是 null），则 $operator 是操作符
         // 如果 $value 未传入（默认 null）且 $operator 非 null，则是两参数简写 where('col', 'value')

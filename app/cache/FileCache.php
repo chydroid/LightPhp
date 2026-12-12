@@ -224,8 +224,8 @@ class FileCache implements CacheInterface
     {
         $file = $this->getFile($key);
         if (file_exists($file)) {
-            $lockFile = $this->getLockFile($key);
-            @unlink($lockFile);
+            // 不删除锁文件：increment/remember 可能正持有该文件的 flock，
+            // unlink 后其他进程新建同名锁即可获得"独占"锁，互斥失效、计数丢失
             return @unlink($file);
         }
         return true;
@@ -266,13 +266,8 @@ class FileCache implements CacheInterface
             }
         }
 
-        $lockFiles = @glob($this->path . '*.lock');
-        if ($lockFiles !== false) {
-            foreach ($lockFiles as $file) {
-                @unlink($file);
-            }
-        }
-
+        // 不删除锁文件：increment/remember 可能正持有该文件的 flock，
+        // unlink 后其他进程新建同名锁即可获得"独占"锁，互斥失效、计数丢失
         return true;
     }
 

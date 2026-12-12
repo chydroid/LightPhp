@@ -238,6 +238,16 @@ class Schema
         return (bool) preg_match('/^\s*(ADD|DROP|RENAME|MODIFY|CHANGE)\b/i', $change);
     }
 
+    /**
+     * 判断变更串是否为索引/唯一约束子句（由 index()/unique() 产出）
+     *
+     * 形如 KEY `idx_x` (x) 或 UNIQUE KEY `uk_x` (x)，本身已是完整的 ALTER 子句。
+     */
+    private function isIndexCommand(string $change): bool
+    {
+        return (bool) preg_match('/^\s*(UNIQUE\s+)?KEY\b/i', $change);
+    }
+
     private function compileAlter(): string
     {
         $changes = array_merge($this->columns, $this->commands);
@@ -251,7 +261,13 @@ class Schema
         $lines = [];
         foreach ($changes as $change) {
             // DROP/RENAME/MODIFY/CHANGE 等已是完整 ALTER 子句，不能再加 ADD COLUMN
-            $lines[] = '  ' . ($this->isFullAlterClause($change) ? $change : 'ADD COLUMN ' . $change);
+            // KEY/UNIQUE KEY（index()/unique() 产出）同样是完整子句，误加 ADD COLUMN 前缀
+            // 会生成 ALTER TABLE t ADD COLUMN KEY ... 非法 SQL，迁移直接报语法错误
+            $lines[] = '  ' . (
+                $this->isFullAlterClause($change) || $this->isIndexCommand($change)
+                    ? $change
+                    : 'ADD COLUMN ' . $change
+            );
         }
 
         // SQLite 的 ALTER TABLE 每次只接受一个子句，多行逗号分隔会语法错误

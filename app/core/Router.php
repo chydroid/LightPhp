@@ -771,10 +771,10 @@ class Router
                 if (!is_string($key)) {
                     continue;
                 }
-                // 可选参数缺省时，PCRE 会给出空字符串；转成 null，
-                // 让闭包/控制器的默认参数（fn($name = 'Guest')）真正生效。
+                // 可选参数缺省时，PCRE 会给出空字符串；直接跳过不写入 params，
+                // 让闭包/控制器的默认参数（fn($name = 'Guest')）真正生效，
+                // 避免显式传 null 覆盖默认值、或对类型声明形参触发 TypeError。
                 if ($value === '') {
-                    $params[$key] = null;
                     continue;
                 }
                 // urldecode 值，避免控制器收到 %20 等编码后的值
